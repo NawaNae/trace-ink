@@ -242,6 +242,27 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             </select>
           </div>
 
+          {/* Allow Stylus Write in Pan Mode */}
+          <div className="p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <PenTool className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className={`text-xs font-semibold ${labelCls}`}>
+                  移動模式下允許觸控筆書寫
+                </div>
+                <div className={`text-[11px] ${subCls}`}>
+                  開啟「移動中」時，手指拖曳與雙指縮放畫布，辨識為觸控筆仍可直接書寫
+                </div>
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={prefs.allowStylusWriteInPanMode ?? true}
+              onChange={(v) =>
+                onChangePrefs({ ...prefs, allowStylusWriteInPanMode: v })
+              }
+            />
+          </div>
+
           {/* Palm Rejection */}
           <div className="p-3.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
@@ -297,7 +318,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               ))}
             </div>
             <p className={`text-[11px] ${subCls}`}>
-              提示：按住 Ctrl + 滾輪隨時可縮放；直排時滾輪為左右捲動，橫排時為上下捲動。
+              提示：按住 Ctrl + 滾輪隨時可縮放；按住 Shift + 滾輪可捲動另一方向；放大後畫布右側與底部會顯示雙向捲動條。
             </p>
           </div>
 

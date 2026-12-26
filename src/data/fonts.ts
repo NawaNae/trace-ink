@@ -1,8 +1,10 @@
+import type { CustomFontRecord } from '../types';
+
 export interface FontOption {
   id: string;
   name: string;
   cssFamily: string;
-  category: 'kai' | 'calligraphy' | 'handwriting' | 'japanese' | 'standard';
+  category: 'kai' | 'calligraphy' | 'handwriting' | 'japanese' | 'standard' | 'local';
   license: string;
   sample: string;
 }
@@ -106,9 +108,47 @@ export const OPEN_SOURCE_FONTS: FontOption[] = [
   },
 ];
 
+// Runtime registry for user-imported local font files and system fonts
+const customFontRegistry = new Map<string, FontOption>();
+
+export function syncCustomFontsRegistry(records: CustomFontRecord[]): void {
+  customFontRegistry.clear();
+  for (const r of records) {
+    customFontRegistry.set(r.id, {
+      id: r.id,
+      name: r.name,
+      cssFamily: r.cssFamily,
+      category: 'local',
+      license: r.source === 'file' ? '本機字體檔' : '系統字體',
+      sample: '永和九年，歲在癸丑',
+    });
+  }
+}
+
+export async function registerCustomFontFace(record: CustomFontRecord): Promise<void> {
+  if (record.source === 'file' && record.data && typeof FontFace !== 'undefined') {
+    const cleanFamily = record.cssFamily.replace(/^["']|["']$/g, '');
+    const face = new FontFace(cleanFamily, record.data.slice(0));
+    const loaded = await face.load();
+    document.fonts.add(loaded);
+  }
+  customFontRegistry.set(record.id, {
+    id: record.id,
+    name: record.name,
+    cssFamily: record.cssFamily,
+    category: 'local',
+    license: record.source === 'file' ? '本機字體檔' : '系統字體',
+    sample: '永和九年，歲在癸丑',
+  });
+}
+
+export function getFontOptionById(id: string): FontOption | undefined {
+  return customFontRegistry.get(id) ?? OPEN_SOURCE_FONTS.find((f) => f.id === id);
+}
+
 export function buildFontFamilyString(fontStackIds: string[]): string {
   const families = fontStackIds
-    .map((id) => OPEN_SOURCE_FONTS.find((f) => f.id === id)?.cssFamily)
+    .map((id) => getFontOptionById(id)?.cssFamily)
     .filter((v): v is string => Boolean(v));
 
   if (families.length === 0) {

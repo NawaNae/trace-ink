@@ -44,14 +44,17 @@ export interface BrushSettings {
 
 export type PaperMaterial =
   | 'xuan'
-  | 'white'
-  | 'kraft'
-  | 'ivory'
+  | 'antiqueXuan'
+  | 'cloudPaper'
   | 'goldXuan'
+  | 'white'
+  | 'ivory'
+  | 'kraft'
   | 'darkSlate'
   | 'obsidian'
   | 'midnightIndigo'
-  | 'chalkboard';
+  | 'chalkboard'
+  | 'custom';
 
 export type GridType =
   | 'none'
@@ -74,6 +77,12 @@ export interface PaperSettings {
   gridColor: string;
   gridOpacity: number;
   direction: WritingDirection;
+  /** Custom background color when material === 'custom' */
+  customBgColor?: string;
+  /** Whether a custom background image is stored in IndexedDB */
+  hasCustomBgImage?: boolean;
+  /** Opacity of custom background image (0.1 - 1.0) */
+  customBgImageOpacity?: number;
 }
 
 export type TraceMode = 'overlay' | 'split' | 'free';
@@ -94,12 +103,24 @@ export interface TraceSettings {
   showUnderGrid: boolean;
 }
 
+export interface CustomFontRecord {
+  id: string;
+  name: string;
+  cssFamily: string;
+  source: 'file' | 'system';
+  /** Stored only in IndexedDB for uploaded font files */
+  data?: ArrayBuffer;
+  createdAt: number;
+}
+
 export interface AppPreferences {
   themeMode: ThemeMode;
   paperFollowsTheme: boolean;
   autoContrastBrush: boolean;
   stylusButtonAction: StylusButtonAction;
   wheelBehavior: WheelBehavior;
+  /** When true, stylus (pointerType === 'pen') can still write even in pan/move mode */
+  allowStylusWriteInPanMode: boolean;
   lastLightPaper: PaperMaterial;
   lastDarkPaper: PaperMaterial;
   lightPaperBrushColor: string;

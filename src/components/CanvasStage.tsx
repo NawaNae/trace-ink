@@ -34,8 +34,10 @@ interface CanvasStageProps {
   strokes: StrokeRecord[];
   viewport: ViewportState;
   viewportUnlocked: boolean;
+  allowStylusWriteInPanMode: boolean;
   stylusButtonAction: StylusButtonAction;
   wheelBehavior: WheelBehavior;
+  bgRevision?: number;
   onViewportChange: (next: ViewportState) => void;
   onPageStep: (delta: -1 | 1) => void;
   onCommitStroke: (stroke: StrokeRecord) => void;
@@ -64,8 +66,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   strokes,
   viewport,
   viewportUnlocked,
+  allowStylusWriteInPanMode,
   stylusButtonAction,
   wheelBehavior,
+  bgRevision = 0,
   onViewportChange,
   onPageStep,
   onCommitStroke,
@@ -182,8 +186,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   }, [size.width, size.height, paper, trace, displayText, pageIndex]);
 
   useEffect(() => {
+    void bgRevision;
     redrawBackground();
-  }, [redrawBackground]);
+  }, [redrawBackground, bgRevision]);
 
   // Re-render trace text once web fonts finish loading
   useEffect(() => {
@@ -395,23 +400,29 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         return;
       }
 
-      const step = clamp(primaryDelta, -120, 120) * 0.85;
       let nextPanX = vp.panX;
       let nextPanY = vp.panY;
 
-      if (paper.direction === 'vertical') {
-        // Vertical right-to-left: scrolling down advances to columns on the left (shift sheet right)
-        if (e.shiftKey) {
-          nextPanY -= step;
-        } else {
-          nextPanX += step;
-        }
+      if (absX > 0 && absY > 0) {
+        // 2D trackpad / tilt-wheel: scroll both axes smoothly
+        nextPanX -= clamp(e.deltaX, -120, 120) * 0.85;
+        nextPanY -= clamp(e.deltaY, -120, 120) * 0.85;
       } else {
-        // Horizontal left-to-right: scrolling down advances to lower rows (shift sheet up)
-        if (e.shiftKey) {
-          nextPanX -= step;
+        const step = clamp(primaryDelta, -120, 120) * 0.85;
+        if (paper.direction === 'vertical') {
+          // Vertical right-to-left: scrolling down advances to columns on the left (shift sheet right)
+          if (e.shiftKey) {
+            nextPanY -= step;
+          } else {
+            nextPanX += step;
+          }
         } else {
-          nextPanY -= step;
+          // Horizontal left-to-right: scrolling down advances to lower rows (shift sheet up)
+          if (e.shiftKey) {
+            nextPanX -= step;
+          } else {
+            nextPanY -= step;
+          }
         }
       }
 
@@ -421,6 +432,45 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     [wheelBehavior, paper.direction, totalPages, clampPan, onViewportChange, onPageStep]
   );
 
+  // Interactive 2D Scrollbar drag handler (X and Y axes)
+  const handleScrollbarPointerDown = (
+    axis: 'x' | 'y',
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+
+    const startClient = axis === 'x' ? e.clientX : e.clientY;
+    const startPan = axis === 'x' ? viewportRef.current.panX : viewportRef.current.panY;
+    const maxPan =
+      axis === 'x'
+        ? Math.max(80, size.width * viewportRef.current.zoom * 0.65)
+        : Math.max(80, size.height * viewportRef.current.zoom * 0.65);
+    const trackLen = Math.max(80, (axis === 'x' ? size.width : size.height) - 48);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = (axis === 'x' ? ev.clientX : ev.clientY) - startClient;
+      // Moving scrollbar thumb right/down shifts sheet left/up (negative pan)
+      const nextPan = clamp(startPan - (delta / trackLen) * (maxPan * 2), -maxPan, maxPan);
+      const vp = viewportRef.current;
+      onViewportChange(
+        axis === 'x' ? { ...vp, panX: nextPan } : { ...vp, panY: nextPan }
+      );
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   // Resolve effective tool for a PointerDown event (handles stylus barrel/tail buttons & pan lock)
   const resolveToolForPointerDown = (
     e: React.PointerEvent<HTMLCanvasElement>
@@ -428,8 +478,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const isPen = e.pointerType === 'pen';
     const isMiddleClick = e.button === 1;
 
-    // 1. Viewport unlocked -> pan/zoom gesture
-    if (viewportUnlocked || isMiddleClick) {
+    // 1. Viewport unlocked -> pan/zoom gesture for touch/mouse,
+    //    while allowing stylus (pen) to keep writing when allowStylusWriteInPanMode is enabled
+    const stylusCanWrite = isPen && allowStylusWriteInPanMode;
+    if ((viewportUnlocked && !stylusCanWrite) || isMiddleClick) {
       return { tool: 'pan', effectiveBrush: brush };
     }
 
@@ -791,6 +843,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       ? 'cursor-cell'
       : 'cursor-crosshair';
 
+  const showScrollbars =
+    size.width > 0 &&
+    size.height > 0 &&
+    (viewport.zoom > 1.01 ||
+      Math.abs(viewport.panX) > 2 ||
+      Math.abs(viewport.panY) > 2);
+
+  const maxPanX = Math.max(80, size.width * viewport.zoom * 0.65);
+  const maxPanY = Math.max(80, size.height * viewport.zoom * 0.65);
+  const thumbRatio = clamp(1 / Math.max(1, viewport.zoom), 0.18, 0.72);
+  // PanX > 0 means sheet shifted right (viewing left side), so scroll ratio goes 0..1
+  const normX = clamp(0.5 - viewport.panX / (maxPanX * 2), 0, 1);
+  const normY = clamp(0.5 - viewport.panY / (maxPanY * 2), 0, 1);
+
   return (
     <div
       ref={containerRef}
@@ -822,6 +888,41 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           className="absolute inset-0 w-full h-full pointer-events-none"
         />
       </div>
+
+      {/* Desktop / Zoomed 2D Scrollbars (Horizontal + Vertical) */}
+      {showScrollbars && (
+        <>
+          {/* Horizontal Scrollbar (Bottom) */}
+          <div
+            className="absolute bottom-1.5 left-3 right-6 h-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex items-center"
+            title="左右捲動條（可拖曳）"
+          >
+            <div
+              onPointerDown={(e) => handleScrollbarPointerDown('x', e)}
+              className="absolute h-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ew-resize transition-colors"
+              style={{
+                width: `${thumbRatio * 100}%`,
+                left: `${normX * (1 - thumbRatio) * 100}%`,
+              }}
+            />
+          </div>
+
+          {/* Vertical Scrollbar (Right) */}
+          <div
+            className="absolute top-3 bottom-6 right-1.5 w-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex justify-center"
+            title="上下捲動條（可拖曳）"
+          >
+            <div
+              onPointerDown={(e) => handleScrollbarPointerDown('y', e)}
+              className="absolute w-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ns-resize transition-colors"
+              style={{
+                height: `${thumbRatio * 100}%`,
+                top: `${normY * (1 - thumbRatio) * 100}%`,
+              }}
+            />
+          </div>
+        </>
+      )}
 
       {/* Live stylus telemetry indicator */}
       {stylusBadge && (

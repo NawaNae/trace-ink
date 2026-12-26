@@ -9,6 +9,8 @@ import {
   Hand,
   Image as ImageIcon,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   PenTool,
   Plus,
@@ -39,12 +41,20 @@ import {
   getHexLuminance,
   isPaperDark,
 } from './data/presets';
-import { computeTotalTracePages } from './engine/paperRenderer';
+import {
+  registerCustomFontFace,
+  syncCustomFontsRegistry,
+} from './data/fonts';
+import {
+  computeTotalTracePages,
+  setCustomBackgroundImage,
+} from './engine/paperRenderer';
 import type {
   AppPreferences,
   ArtworkItem,
   BrushSettings,
   BrushType,
+  CustomFontRecord,
   EraserMode,
   ExportOptions,
   PaperMaterial,
@@ -55,10 +65,16 @@ import type {
 import { convertScript } from './utils/converter';
 import { createThumbnail, renderCompositeCanvas } from './utils/exportArtwork';
 import {
+  clearCustomBgImage,
   deleteArtwork,
+  deleteCustomFont,
   listArtworks,
+  listCustomFonts,
+  loadCustomBgImage,
   loadPersistedSettings,
   saveArtwork,
+  saveCustomBgImage,
+  saveCustomFont,
   savePersistedSettings,
 } from './utils/storage';
 
@@ -147,6 +163,11 @@ export function App() {
     tab: 'share' | 'gallery';
   }>({ open: false, tab: 'share' });
   const [artworks, setArtworks] = useState<ArtworkItem[]>([]);
+  const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
+  const [customBgPreviewUrl, setCustomBgPreviewUrl] = useState<string | null>(null);
+  const [bgRevision, setBgRevision] = useState<number>(0);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [zenFullscreen, setZenFullscreen] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 900, height: 650 });
 
@@ -190,14 +211,214 @@ export function App() {
     savePersistedSettings({ brush, paper, trace, prefs });
   }, [brush, paper, trace, prefs]);
 
-  // Load saved artworks from IndexedDB
+  // Load saved artworks, custom fonts, and custom background image from IndexedDB
   useEffect(() => {
     listArtworks()
       .then(setArtworks)
       .catch(() => {});
+
+    listCustomFonts()
+      .then(async (records) => {
+        syncCustomFontsRegistry(records);
+        setCustomFonts(records);
+        for (const r of records) {
+          if (r.source === 'file' && r.data) {
+            try {
+              await registerCustomFontFace(r);
+            } catch {
+              // Ignore broken font record
+            }
+          }
+        }
+        setBgRevision((v) => v + 1);
+      })
+      .catch(() => {});
+
+    loadCustomBgImage()
+      .then((dataUrl) => {
+        if (!dataUrl) return;
+        setCustomBgPreviewUrl(dataUrl);
+        const img = new Image();
+        img.onload = () => {
+          setCustomBackgroundImage(img);
+          setBgRevision((v) => v + 1);
+        };
+        img.src = dataUrl;
+      })
+      .catch(() => {});
   }, []);
 
-  const currentPaperIsDark = isPaperDark(paper.material);
+  // Track browser fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl =
+        document.fullscreenElement ||
+        (document as unknown as { webkitFullscreenElement?: Element })
+          .webkitFullscreenElement;
+      setIsFullscreen(Boolean(fsEl));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+      webkitFullscreenElement?: Element;
+    };
+
+    const currentFs = doc.fullscreenElement || doc.webkitFullscreenElement;
+    if (currentFs) {
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch {
+        // Ignore
+      }
+      setZenFullscreen(false);
+      return;
+    }
+
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      return;
+    }
+
+    try {
+      if (docEl.requestFullscreen) {
+        await docEl.requestFullscreen();
+        return;
+      }
+      if (docEl.webkitRequestFullscreen) {
+        await docEl.webkitRequestFullscreen();
+        return;
+      }
+    } catch {
+      // Fallback to zen fullscreen UI mode (e.g. iOS Safari)
+    }
+    setZenFullscreen(true);
+    showToast('已進入極簡全螢幕模式');
+  }, [zenFullscreen, showToast]);
+
+  const handleImportFontFile = useCallback(
+    async (file: File) => {
+      const buffer = await file.arrayBuffer();
+      const baseName = file.name.replace(/\.(ttf|otf|woff2?|TTF|OTF|WOFF2?)$/, '');
+      const safeFamily = `LocalFont_${Date.now().toString(36)}`;
+      const record: CustomFontRecord = {
+        id: `local:${safeFamily}`,
+        name: baseName || '本機字體',
+        cssFamily: `"${safeFamily}"`,
+        source: 'file',
+        data: buffer,
+        createdAt: Date.now(),
+      };
+      await registerCustomFontFace(record);
+      await saveCustomFont(record);
+      setCustomFonts((prev) => [record, ...prev]);
+      setTrace((t) => ({
+        ...t,
+        fontStack: [record.id, ...t.fontStack.filter((id) => id !== record.id)],
+      }));
+      setBgRevision((v) => v + 1);
+      showToast(`已載入本機字體：${record.name}`);
+    },
+    [showToast]
+  );
+
+  const handleAddSystemFont = useCallback(
+    async (familyName: string) => {
+      const clean = familyName.trim().replace(/^["']|["']$/g, '');
+      if (!clean) return;
+      const id = `sys:${clean}`;
+      const existing = customFonts.find((f) => f.id === id);
+      if (!existing) {
+        const record: CustomFontRecord = {
+          id,
+          name: `${clean} (系統)`,
+          cssFamily: `"${clean}"`,
+          source: 'system',
+          createdAt: Date.now(),
+        };
+        await registerCustomFontFace(record);
+        await saveCustomFont(record);
+        setCustomFonts((prev) => [record, ...prev]);
+      }
+      setTrace((t) => ({
+        ...t,
+        fontStack: [id, ...t.fontStack.filter((fid) => fid !== id)],
+      }));
+      setBgRevision((v) => v + 1);
+      showToast(`已套用系統字體：${clean}`);
+    },
+    [customFonts, showToast]
+  );
+
+  const handleDeleteCustomFont = useCallback(
+    async (id: string) => {
+      await deleteCustomFont(id);
+      setCustomFonts((prev) => {
+        const next = prev.filter((f) => f.id !== id);
+        syncCustomFontsRegistry(next);
+        return next;
+      });
+      setTrace((t) => {
+        const filtered = t.fontStack.filter((fid) => fid !== id);
+        return {
+          ...t,
+          fontStack: filtered.length > 0 ? filtered : ['lxgw-wenkai'],
+        };
+      });
+      setBgRevision((v) => v + 1);
+      showToast('已移除本機字體');
+    },
+    [showToast]
+  );
+
+  const handleUploadCustomBg = useCallback(
+    async (file: File) => {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      await saveCustomBgImage(dataUrl);
+      setCustomBgPreviewUrl(dataUrl);
+      const img = new Image();
+      img.onload = () => {
+        setCustomBackgroundImage(img);
+        setBgRevision((v) => v + 1);
+      };
+      img.src = dataUrl;
+      setPaper((p) => ({
+        ...p,
+        material: 'custom',
+        hasCustomBgImage: true,
+        customBgImageOpacity: p.customBgImageOpacity ?? 1,
+      }));
+      showToast('已套用自訂背景圖片');
+    },
+    [showToast]
+  );
+
+  const handleClearCustomBg = useCallback(async () => {
+    await clearCustomBgImage();
+    setCustomBgPreviewUrl(null);
+    setCustomBackgroundImage(null);
+    setPaper((p) => ({ ...p, hasCustomBgImage: false }));
+    setBgRevision((v) => v + 1);
+    showToast('已移除背景圖片');
+  }, [showToast]);
+
+  const currentPaperIsDark = isPaperDark(paper.material, paper.customBgColor);
 
   // Sync brush & trace color contrast whenever paper switches between light <-> dark
   const applyPaperContrastSwitch = useCallback(
@@ -595,93 +816,99 @@ export function App() {
         effectiveDarkUi ? 'bg-stone-950 text-stone-100' : 'bg-stone-200 text-stone-900'
       }`}
     >
-      {/* Compact Top Header */}
-      <header className="safe-top z-20 flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-red-700 flex items-center justify-center text-white font-serif font-bold text-sm shadow-sm shrink-0">
-            墨
+      {/* Compact Top Header (hidden in zen fullscreen) */}
+      {!zenFullscreen && (
+        <header className="safe-top z-20 flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-red-700 flex items-center justify-center text-white font-serif font-bold text-sm shadow-sm shrink-0">
+              墨
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold tracking-wide leading-tight truncate">
+                墨跡臨摹
+              </h1>
+              <p className="text-[10px] text-stone-400 leading-tight hidden sm:block truncate">
+                {trace.mode === 'overlay'
+                  ? '臨摹疊字'
+                  : trace.mode === 'split'
+                    ? '分割對臨'
+                    : '自由書寫'}
+                {trace.mode !== 'free' && trace.title ? ` · ${trace.title}` : ''}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-sm font-semibold tracking-wide leading-tight truncate">
-              墨跡臨摹
-            </h1>
-            <p className="text-[10px] text-stone-400 leading-tight hidden sm:block truncate">
-              {trace.mode === 'overlay'
-                ? '臨摹疊字'
-                : trace.mode === 'split'
-                  ? '分割對臨'
-                  : '自由書寫'}
-              {trace.mode !== 'free' && trace.title ? ` · ${trace.title}` : ''}
-            </p>
+
+          {/* Center/Right Quick Actions */}
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={currentUndoStack.length === 0}
+              className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
+              title="復原 (Ctrl+Z)"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={currentRedoStack.length === 0}
+              className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
+              title="重做 (Ctrl+Y)"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className="p-2 rounded-xl hover:bg-white/10 text-stone-200 transition"
+              title={isFullscreen ? '退出全螢幕' : '全螢幕'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+
+            <div className="w-px h-5 bg-stone-700 mx-0.5" />
+
+            <button
+              type="button"
+              onClick={() => setModalState({ open: true, tab: 'gallery' })}
+              className="p-2 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-white/10 text-stone-200 transition flex items-center gap-1.5 text-xs"
+              title="作品集"
+            >
+              <ImageIcon className="w-4 h-4" />
+              <span className="hidden md:inline">作品集</span>
+              {artworks.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-600/80 text-[10px] font-mono">
+                  {artworks.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModalState({ open: true, tab: 'share' })}
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline sm:inline">儲存</span>
+            </button>
           </div>
-        </div>
-
-        {/* Center/Right Quick Actions */}
-        <div className="flex items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={currentUndoStack.length === 0}
-            className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
-            title="復原 (Ctrl+Z)"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={currentRedoStack.length === 0}
-            className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
-            title="重做 (Ctrl+Y)"
-          >
-            <Redo2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            disabled={currentStrokes.length === 0}
-            className="p-2 rounded-xl hover:bg-red-500/20 text-stone-300 hover:text-red-300 disabled:opacity-30 transition"
-            title="清空本頁"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          <div className="w-px h-5 bg-stone-700 mx-0.5" />
-
-          <button
-            type="button"
-            onClick={() => setModalState({ open: true, tab: 'gallery' })}
-            className="p-2 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-white/10 text-stone-200 transition flex items-center gap-1.5 text-xs"
-            title="作品集"
-          >
-            <ImageIcon className="w-4 h-4" />
-            <span className="hidden md:inline">作品集</span>
-            {artworks.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-600/80 text-[10px] font-mono">
-                {artworks.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setModalState({ open: true, tab: 'share' })}
-            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline sm:inline">儲存</span>
-          </button>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Prominent Quick Workspace Bar: Pan/Zoom Lock, Zoom, Font/Grid Size, Pagination */}
-      <div
-        className={`z-10 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 border-b text-xs shrink-0 overflow-x-auto ${
-          effectiveDarkUi
-            ? 'bg-stone-900/90 border-stone-800 text-stone-200'
-            : 'bg-stone-100/95 border-stone-200/90 text-stone-700'
-        }`}
-      >
+      {!zenFullscreen && (
+        <div
+          className={`z-10 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 border-b text-xs shrink-0 overflow-x-auto ${
+            effectiveDarkUi
+              ? 'bg-stone-900/90 border-stone-800 text-stone-200'
+              : 'bg-stone-100/95 border-stone-200/90 text-stone-700'
+          }`}
+        >
         {/* Left: Anti-accidental-touch Move/Zoom Lock Toggle */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -821,9 +1048,22 @@ export function App() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Main Workspace: Optional Split Reference + Dual-Layer Ink Canvas */}
       <main className="relative flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+        {zenFullscreen && (
+          <button
+            type="button"
+            onClick={() => setZenFullscreen(false)}
+            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-full bg-stone-900/80 text-stone-100 hover:bg-stone-900 text-xs font-semibold flex items-center gap-1.5 shadow-lg backdrop-blur-md border border-white/15"
+            title="退出全螢幕"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            退出全螢幕
+          </button>
+        )}
+
         {trace.mode === 'split' && (
           <SplitReferencePane
             trace={trace}
@@ -842,8 +1082,10 @@ export function App() {
           strokes={currentStrokes}
           viewport={viewport}
           viewportUnlocked={viewportUnlocked}
+          allowStylusWriteInPanMode={prefs.allowStylusWriteInPanMode ?? true}
           stylusButtonAction={prefs.stylusButtonAction}
           wheelBehavior={prefs.wheelBehavior}
+          bgRevision={bgRevision}
           onViewportChange={setViewport}
           onPageStep={handlePageStep}
           onCommitStroke={handleCommitStroke}
@@ -935,16 +1177,24 @@ export function App() {
                 {activePanel === 'paper' && (
                   <PaperDrawer
                     paper={paper}
+                    customBgPreviewUrl={customBgPreviewUrl}
                     onChange={setPaper}
                     onPaperThemeHint={applyPaperContrastSwitch}
+                    onUploadCustomBg={handleUploadCustomBg}
+                    onClearCustomBg={handleClearCustomBg}
                   />
                 )}
                 {activePanel === 'text' && (
                   <TextFontDrawer
                     trace={trace}
                     paper={paper}
+                    customFonts={customFonts}
                     onChangeTrace={setTrace}
                     onChangePaper={setPaper}
+                    onImportFontFile={handleImportFontFile}
+                    onAddSystemFont={handleAddSystemFont}
+                    onDeleteCustomFont={handleDeleteCustomFont}
+                    onToast={showToast}
                   />
                 )}
                 {activePanel === 'settings' && (
@@ -1016,6 +1266,22 @@ export function App() {
                     : '筆畫擦'
                 : '橡皮擦'}
             </span>
+          </button>
+
+          {/* Quick Clear All Button (Grouped with Brush & Eraser) */}
+          <button
+            type="button"
+            onClick={handleClear}
+            disabled={currentStrokes.length === 0}
+            className={`px-2.5 py-2 rounded-2xl border transition shrink-0 flex items-center gap-1 text-xs font-semibold disabled:opacity-35 ${
+              effectiveDarkUi
+                ? 'bg-stone-800 text-red-300 border-stone-700 hover:bg-red-950/60 hover:border-red-800'
+                : 'bg-stone-50 text-red-600 border-stone-200 hover:bg-red-50 hover:border-red-300'
+            }`}
+            title="全部清除（清空本頁筆跡）"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span className="hidden sm:inline">清除</span>
           </button>
 
           {/* Paper & Grid Button */}

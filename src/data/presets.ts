@@ -209,6 +209,20 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     isDark: false,
   },
   {
+    id: 'antiqueXuan',
+    label: '仿古茶宣',
+    baseColor: '#ebe0c9',
+    defaultGridColor: '#9f4636',
+    isDark: false,
+  },
+  {
+    id: 'cloudPaper',
+    label: '雲龍宣紙',
+    baseColor: '#f8f5ec',
+    defaultGridColor: '#b55245',
+    isDark: false,
+  },
+  {
     id: 'goldXuan',
     label: '灑金宣紙',
     baseColor: '#f5ecd7',
@@ -217,56 +231,59 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
   },
   {
     id: 'white',
-    label: '素雅白紙',
-    baseColor: '#ffffff',
+    label: '素雅棉紙',
+    baseColor: '#fcfbf9',
     defaultGridColor: '#94a3b8',
     isDark: false,
   },
   {
     id: 'ivory',
-    label: '象牙筆記紙',
-    baseColor: '#fbf8f1',
+    label: '象牙羅紋',
+    baseColor: '#fbf7ee',
     defaultGridColor: '#78909c',
     isDark: false,
   },
   {
     id: 'kraft',
-    label: '復古牛皮紙',
-    baseColor: '#e4d2b4',
+    label: '復古牛皮',
+    baseColor: '#e2cea9',
     defaultGridColor: '#8d5b3e',
     isDark: false,
   },
   {
     id: 'darkSlate',
-    label: '玄黑描金卡',
+    label: '玄黑描金',
     baseColor: '#1b1d21',
     defaultGridColor: '#a6894b',
     isDark: true,
   },
   {
     id: 'obsidian',
-    label: '墨玉純黑紙',
+    label: '墨玉純黑',
     baseColor: '#0e0f12',
     defaultGridColor: '#64748b',
     isDark: true,
   },
   {
     id: 'midnightIndigo',
-    label: '靛藍夜紙',
-    baseColor: '#131c2e',
+    label: '磁青宣紙',
+    baseColor: '#131f33',
     defaultGridColor: '#60a5fa',
     isDark: true,
   },
   {
     id: 'chalkboard',
-    label: '經典黑板綠',
+    label: '經典黑板',
     baseColor: '#1a2e25',
     defaultGridColor: '#86efac',
     isDark: true,
   },
 ];
 
-export function isPaperDark(material: PaperMaterial): boolean {
+export function isPaperDark(material: PaperMaterial, customBgColor?: string): boolean {
+  if (material === 'custom') {
+    return getHexLuminance(customBgColor || '#f6f1e5') < 0.42;
+  }
   return Boolean(PAPER_MATERIALS.find((m) => m.id === material)?.isDark);
 }
 
@@ -318,6 +335,9 @@ export const DEFAULT_PAPER: PaperSettings = {
   gridColor: '#c2594a',
   gridOpacity: 0.36,
   direction: 'vertical',
+  customBgColor: '#f6f1e5',
+  hasCustomBgImage: false,
+  customBgImageOpacity: 1,
 };
 
 export const DEFAULT_TRACE: TraceSettings = {
@@ -338,6 +358,7 @@ export const DEFAULT_PREFS: AppPreferences = {
   autoContrastBrush: true,
   stylusButtonAction: 'strokeEraser',
   wheelBehavior: 'scroll',
+  allowStylusWriteInPanMode: true,
   lastLightPaper: 'xuan',
   lastDarkPaper: 'darkSlate',
   lightPaperBrushColor: '#1c1917',

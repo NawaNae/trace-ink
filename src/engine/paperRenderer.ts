@@ -3,12 +3,160 @@ import { GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
 import type { PaperMaterial, PaperSettings, TraceSettings } from '../types';
 
 const textureCache = new Map<PaperMaterial, HTMLCanvasElement>();
+let customBgImageEl: HTMLImageElement | null = null;
+
+export function setCustomBackgroundImage(img: HTMLImageElement | null): void {
+  customBgImageEl = img;
+}
+
+/** Draw a wrapped radial cloud so tile edges stay 100% seamless */
+function drawWrappedBlob(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  x: number,
+  y: number,
+  r: number,
+  color: string
+): void {
+  for (let ox = -1; ox <= 1; ox++) {
+    for (let oy = -1; oy <= 1; oy++) {
+      const cx = x + ox * size;
+      const cy = y + oy * size;
+      if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** Authentic bamboo screen laid lines (簾紋: horizontal wire lines + vertical chain lines) */
+function drawLaidLines(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  wireColor: string,
+  chainColor: string,
+  wireStep = 4,
+  chainStep = 48
+): void {
+  ctx.save();
+  ctx.strokeStyle = wireColor;
+  ctx.lineWidth = 0.7;
+  for (let y = 0; y < size; y += wireStep) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(size, y + 0.5);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = chainColor;
+  ctx.lineWidth = 0.85;
+  for (let x = 24; x < size; x += chainStep) {
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, size);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Organic curved plant/mulberry fibers wrapped seamlessly across tile edges */
+function drawCurvedFibers(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  rand: () => number,
+  count: number,
+  color: string,
+  minLen: number,
+  maxLen: number,
+  lineWidth: number
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < count; i++) {
+    const x0 = rand() * size;
+    const y0 = rand() * size;
+    const len = minLen + rand() * (maxLen - minLen);
+    const angle = rand() * Math.PI * 2;
+    const bend = (rand() - 0.5) * len * 0.65;
+    const x2 = x0 + Math.cos(angle) * len;
+    const y2 = y0 + Math.sin(angle) * len;
+    const cx = (x0 + x2) * 0.5 - Math.sin(angle) * bend;
+    const cy = (y0 + y2) * 0.5 + Math.cos(angle) * bend;
+    ctx.lineWidth = lineWidth * (0.65 + rand() * 0.8);
+
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        const dx = ox * size;
+        const dy = oy * size;
+        const minX = Math.min(x0, cx, x2) + dx;
+        const maxX = Math.max(x0, cx, x2) + dx;
+        const minY = Math.min(y0, cy, y2) + dy;
+        const maxY = Math.max(y0, cy, y2) + dy;
+        if (maxX < 0 || minX > size || maxY < 0 || minY > size) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0 + dx, y0 + dy);
+        ctx.quadraticCurveTo(cx + dx, cy + dy, x2 + dx, y2 + dy);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/** Realistic torn metallic gold-leaf flakes */
+function drawGoldFoilFlakes(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  rand: () => number,
+  count: number
+): void {
+  for (let g = 0; g < count; g++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const isDust = rand() < 0.45;
+    const r = isDust ? 0.8 + rand() * 1.4 : 2.2 + rand() * 4.8;
+    const verts = isDust ? 4 : 5 + Math.floor(rand() * 3);
+
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(rand() * Math.PI * 2);
+    ctx.beginPath();
+    for (let v = 0; v < verts; v++) {
+      const a = (v / verts) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+      const rad = r * (0.55 + rand() * 0.65);
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (v === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(-r, -r, r, r);
+    grad.addColorStop(0, 'rgba(246, 214, 118, 0.82)');
+    grad.addColorStop(0.5, 'rgba(212, 165, 58, 0.72)');
+    grad.addColorStop(1, 'rgba(176, 128, 34, 0.62)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    if (!isDust) {
+      ctx.strokeStyle = 'rgba(255, 240, 175, 0.45)';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
 
 function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
   const cached = textureCache.get(material);
   if (cached) return cached;
 
-  const size = 256;
+  const size = 384;
   const tile = document.createElement('canvas');
   tile.width = size;
   tile.height = size;
@@ -18,79 +166,235 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
   ctx.fillStyle = meta.baseColor;
   ctx.fillRect(0, 0, size, size);
 
-  let seed = material.split('').reduce((acc, c) => acc + c.charCodeAt(0) * 31, 42);
+  let seed = material.split('').reduce((acc, c) => acc + c.charCodeAt(0) * 37, 97);
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
   if (material === 'white') {
-    for (let i = 0; i < 600; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.012)' : 'rgba(120,113,108,0.014)';
-      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    // Cold-press cotton rag paper: subtle micro-tooth & soft paper clouding
+    for (let i = 0; i < 18; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        24 + rand() * 44,
+        rand() > 0.5 ? 'rgba(214, 208, 198, 0.08)' : 'rgba(255, 255, 255, 0.2)'
+      );
     }
-  } else if (material === 'xuan' || material === 'goldXuan') {
-    for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle =
-        rand() > 0.45 ? 'rgba(138, 114, 78, 0.035)' : 'rgba(255, 255, 255, 0.14)';
-      ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 2, 1);
-    }
-    ctx.lineWidth = 0.6;
-    for (let f = 0; f < 55; f++) {
-      const fx = rand() * size;
-      const fy = rand() * size;
-      const len = 8 + rand() * 20;
-      const angle = rand() * Math.PI * 2;
-      ctx.strokeStyle = 'rgba(148, 122, 86, 0.065)';
-      ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(fx + Math.cos(angle) * len, fy + Math.sin(angle) * len);
-      ctx.stroke();
-    }
-    if (material === 'goldXuan') {
-      for (let g = 0; g < 22; g++) {
-        const gx = rand() * size;
-        const gy = rand() * size;
-        const gw = 1.5 + rand() * 4.5;
-        const gh = 1.2 + rand() * 3.5;
-        ctx.save();
-        ctx.translate(gx, gy);
-        ctx.rotate(rand() * Math.PI);
-        ctx.fillStyle =
-          rand() > 0.35 ? 'rgba(212, 169, 64, 0.52)' : 'rgba(235, 198, 92, 0.68)';
-        ctx.fillRect(-gw / 2, -gh / 2, gw, gh);
-        ctx.restore();
-      }
-    }
-  } else if (material === 'kraft') {
-    for (let i = 0; i < 2400; i++) {
-      ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(92, 62, 34, 0.05)' : 'rgba(255, 240, 215, 0.06)';
-      ctx.fillRect(rand() * size, rand() * size, 1.5 + rand() * 2, 1.2);
-    }
-  } else if (material === 'ivory') {
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = 'rgba(120, 108, 90, 0.024)';
-      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
-    }
-  } else if (material === 'darkSlate' || material === 'obsidian') {
-    for (let i = 0; i < 1200; i++) {
-      ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(255, 255, 255, 0.024)' : 'rgba(0, 0, 0, 0.14)';
-      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
-    }
-  } else if (material === 'midnightIndigo') {
-    for (let i = 0; i < 1200; i++) {
-      ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(147, 197, 253, 0.03)' : 'rgba(0, 0, 0, 0.12)';
-      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
-    }
-  } else if (material === 'chalkboard') {
     for (let i = 0; i < 2200; i++) {
       ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.08)';
+        rand() > 0.5 ? 'rgba(120, 113, 108, 0.022)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+    drawCurvedFibers(ctx, size, rand, 65, 'rgba(168, 162, 152, 0.06)', 6, 16, 0.6);
+  } else if (material === 'xuan' || material === 'goldXuan') {
+    // Authentic handmade Xuan paper: uneven pulp clouds + bamboo laid lines + sandalwood/mulberry fibers
+    for (let i = 0; i < 28; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        26 + rand() * 58,
+        rand() > 0.45 ? 'rgba(182, 154, 112, 0.075)' : 'rgba(255, 252, 244, 0.18)'
+      );
+    }
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(156, 130, 92, 0.048)',
+      'rgba(146, 118, 82, 0.055)',
+      4,
+      48
+    );
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle =
+        rand() > 0.48 ? 'rgba(138, 114, 78, 0.036)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 2, 1);
+    }
+    // Fine bark & hemp fibers
+    drawCurvedFibers(ctx, size, rand, 140, 'rgba(148, 120, 82, 0.095)', 8, 26, 0.65);
+    drawCurvedFibers(ctx, size, rand, 70, 'rgba(255, 250, 238, 0.24)', 10, 28, 0.8);
+    // Occasional tiny natural bark flecks
+    for (let b = 0; b < 32; b++) {
+      ctx.fillStyle = 'rgba(110, 84, 52, 0.16)';
+      ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 1.4, 0.9);
+    }
+    if (material === 'goldXuan') {
+      drawGoldFoilFlakes(ctx, size, rand, 46);
+    }
+  } else if (material === 'antiqueXuan') {
+    // Tea-stained antique scroll paper (仿古茶宣): richer warm patina, foxing, strong bamboo laid lines
+    for (let i = 0; i < 36; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        28 + rand() * 68,
+        rand() > 0.35 ? 'rgba(154, 116, 68, 0.11)' : 'rgba(248, 238, 214, 0.16)'
+      );
+    }
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(130, 96, 56, 0.075)',
+      'rgba(120, 86, 48, 0.085)',
+      4,
+      48
+    );
+    for (let i = 0; i < 3600; i++) {
+      ctx.fillStyle =
+        rand() > 0.42 ? 'rgba(116, 82, 44, 0.045)' : 'rgba(255, 246, 224, 0.1)';
+      ctx.fillRect(rand() * size, rand() * size, 1.4 + rand() * 1.6, 1.1);
+    }
+    drawCurvedFibers(ctx, size, rand, 180, 'rgba(120, 88, 50, 0.12)', 10, 32, 0.75);
+    // Subtle aged foxing spots
+    for (let s = 0; s < 16; s++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        3 + rand() * 7,
+        'rgba(138, 92, 44, 0.13)'
+      );
+    }
+  } else if (material === 'cloudPaper') {
+    // 雲龍宣紙 (Unryu / Kozo cloud paper): long swirling silky translucent white mulberry fibers
+    for (let i = 0; i < 24; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        30 + rand() * 60,
+        rand() > 0.5 ? 'rgba(184, 166, 138, 0.065)' : 'rgba(255, 255, 255, 0.22)'
+      );
+    }
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(148, 132, 108, 0.028)' : 'rgba(255, 255, 255, 0.15)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.2);
+    }
+    // Signature long swirling kozo silk strands
+    drawCurvedFibers(ctx, size, rand, 95, 'rgba(255, 255, 255, 0.55)', 28, 78, 1.35);
+    drawCurvedFibers(ctx, size, rand, 65, 'rgba(218, 206, 186, 0.22)', 22, 62, 0.95);
+    drawCurvedFibers(ctx, size, rand, 80, 'rgba(160, 142, 114, 0.08)', 10, 28, 0.6);
+  } else if (material === 'kraft') {
+    // Unbleached kraft pulp: coarse wood fibers & dark bark speckles
+    for (let i = 0; i < 30; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        24 + rand() * 52,
+        rand() > 0.5 ? 'rgba(116, 78, 42, 0.09)' : 'rgba(245, 224, 188, 0.1)'
+      );
+    }
+    for (let i = 0; i < 4200; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(92, 62, 34, 0.055)' : 'rgba(255, 240, 215, 0.065)';
+      ctx.fillRect(rand() * size, rand() * size, 1.6 + rand() * 2, 1.2);
+    }
+    drawCurvedFibers(ctx, size, rand, 190, 'rgba(98, 66, 36, 0.14)', 8, 24, 0.8);
+    for (let b = 0; b < 60; b++) {
+      ctx.fillStyle = 'rgba(72, 46, 22, 0.25)';
+      ctx.fillRect(rand() * size, rand() * size, 1.2 + rand() * 1.8, 1);
+    }
+  } else if (material === 'ivory') {
+    // Laid cream stationery paper (象牙羅紋)
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(148, 134, 112, 0.055)',
+      'rgba(148, 134, 112, 0.045)',
+      3,
+      32
+    );
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(120, 108, 90, 0.025)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+    drawCurvedFibers(ctx, size, rand, 60, 'rgba(142, 128, 104, 0.065)', 8, 20, 0.6);
+  } else if (material === 'darkSlate' || material === 'obsidian') {
+    // Dark dyed Xuan / cotton black card with subtle fibrous grain & faint gold-fleck shimmer on darkSlate
+    for (let i = 0; i < 24; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        28 + rand() * 56,
+        rand() > 0.5 ? 'rgba(255, 255, 255, 0.028)' : 'rgba(0, 0, 0, 0.18)'
+      );
+    }
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(255, 255, 255, 0.022)',
+      'rgba(255, 255, 255, 0.018)',
+      4,
+      48
+    );
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(255, 255, 255, 0.025)' : 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+    drawCurvedFibers(ctx, size, rand, 110, 'rgba(255, 255, 255, 0.042)', 10, 28, 0.65);
+    if (material === 'darkSlate') {
+      drawGoldFoilFlakes(ctx, size, rand, 18);
+    }
+  } else if (material === 'midnightIndigo') {
+    // Traditional 磁青宣紙 (porcelain-indigo dyed Xuan paper)
+    for (let i = 0; i < 26; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        28 + rand() * 60,
+        rand() > 0.5 ? 'rgba(96, 165, 250, 0.045)' : 'rgba(4, 10, 22, 0.22)'
+      );
+    }
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(147, 197, 253, 0.036)',
+      'rgba(147, 197, 253, 0.03)',
+      4,
+      48
+    );
+    for (let i = 0; i < 2600; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(147, 197, 253, 0.032)' : 'rgba(0, 0, 0, 0.14)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+    drawCurvedFibers(ctx, size, rand, 120, 'rgba(186, 230, 253, 0.055)', 10, 30, 0.7);
+  } else if (material === 'chalkboard') {
+    // Slate chalkboard with realistic wiped chalk-dust cloudiness & mineral grain
+    for (let i = 0; i < 32; i++) {
+      drawWrappedBlob(
+        ctx,
+        size,
+        rand() * size,
+        rand() * size,
+        32 + rand() * 72,
+        rand() > 0.45 ? 'rgba(235, 245, 240, 0.042)' : 'rgba(8, 20, 14, 0.16)'
+      );
+    }
+    for (let i = 0; i < 3600; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(255, 255, 255, 0.034)' : 'rgba(0, 0, 0, 0.1)';
       ctx.fillRect(rand() * size, rand() * size, 2, 1.5);
     }
+    drawCurvedFibers(ctx, size, rand, 45, 'rgba(255, 255, 255, 0.03)', 18, 56, 2.2);
   }
 
   textureCache.set(material, tile);
@@ -101,8 +405,30 @@ export function renderPaperBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  material: PaperMaterial
+  paper: PaperSettings
 ): void {
+  const material = paper.material;
+  if (material === 'custom') {
+    ctx.fillStyle = paper.customBgColor || '#f6f1e5';
+    ctx.fillRect(0, 0, width, height);
+
+    if (customBgImageEl && customBgImageEl.complete && customBgImageEl.naturalWidth > 0) {
+      const imgW = customBgImageEl.naturalWidth;
+      const imgH = customBgImageEl.naturalHeight;
+      const scale = Math.max(width / imgW, height / imgH);
+      const drawW = imgW * scale;
+      const drawH = imgH * scale;
+      const dx = (width - drawW) * 0.5;
+      const dy = (height - drawH) * 0.5;
+
+      ctx.save();
+      ctx.globalAlpha = paper.customBgImageOpacity ?? 1;
+      ctx.drawImage(customBgImageEl, dx, dy, drawW, drawH);
+      ctx.restore();
+    }
+    return;
+  }
+
   const meta = PAPER_MATERIALS.find((m) => m.id === material) ?? PAPER_MATERIALS[0];
   // Always paint solid base color first so mobile/tablet GPUs never leave a transparent frame
   ctx.fillStyle = meta.baseColor;
@@ -481,7 +807,7 @@ export function renderPaperComposite(
   const includeTrace = options?.includeTrace ?? true;
   const pageIndex = options?.pageIndex ?? 0;
 
-  renderPaperBackground(ctx, width, height, paper.material);
+  renderPaperBackground(ctx, width, height, paper);
 
   if (trace.showUnderGrid) {
     if (includeTrace) {

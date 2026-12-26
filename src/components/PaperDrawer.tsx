@@ -1,19 +1,47 @@
-import React from 'react';
-import { Grid3X3, Moon, MoveHorizontal, MoveVertical, Sun } from 'lucide-react';
-import { GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
+import React, { useRef } from 'react';
+import {
+  Grid3X3,
+  ImagePlus,
+  Moon,
+  MoveHorizontal,
+  MoveVertical,
+  Palette,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { getHexLuminance, GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
 import type { PaperMaterial, PaperSettings } from '../types';
 
 interface PaperDrawerProps {
   paper: PaperSettings;
+  customBgPreviewUrl: string | null;
   onChange: (next: PaperSettings) => void;
   onPaperThemeHint?: (isDark: boolean, material: PaperMaterial) => void;
+  onUploadCustomBg: (file: File) => Promise<void>;
+  onClearCustomBg: () => Promise<void>;
 }
+
+const CUSTOM_BG_SWATCHES = [
+  '#f6f1e5',
+  '#efe4d0',
+  '#e6efe8',
+  '#e8eef6',
+  '#f5e8eb',
+  '#262626',
+  '#1e293b',
+  '#231f20',
+];
 
 export const PaperDrawer: React.FC<PaperDrawerProps> = ({
   paper,
+  customBgPreviewUrl,
   onChange,
   onPaperThemeHint,
+  onUploadCustomBg,
+  onClearCustomBg,
 }) => {
+  const bgFileInputRef = useRef<HTMLInputElement>(null);
+
   const selectMaterial = (material: PaperMaterial) => {
     const meta = PAPER_MATERIALS.find((m) => m.id === material);
     if (!meta) return;
@@ -25,6 +53,23 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
     onPaperThemeHint?.(meta.isDark, material);
   };
 
+  const selectCustomColor = (hex: string) => {
+    const isDark = getHexLuminance(hex) < 0.42;
+    onChange({
+      ...paper,
+      material: 'custom',
+      customBgColor: hex,
+    });
+    onPaperThemeHint?.(isDark, 'custom');
+  };
+
+  const handleBgFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await onUploadCustomBg(file);
+  };
+
   const lightPapers = PAPER_MATERIALS.filter((m) => !m.isDark);
   const darkPapers = PAPER_MATERIALS.filter((m) => m.isDark);
 
@@ -33,7 +78,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
       {/* Light Paper Materials */}
       <div>
         <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
-          <Sun className="w-3.5 h-3.5 text-amber-600" /> 亮色紙張（配深色墨）
+          <Sun className="w-3.5 h-3.5 text-amber-600" /> 亮色真實紙紋（配深色墨）
         </span>
         <div className="grid grid-cols-3 gap-2">
           {lightPapers.map((mat) => {
@@ -91,6 +136,123 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* Custom Background Color & Image */}
+      <div
+        className={`rounded-2xl p-3.5 border space-y-3 transition ${
+          paper.material === 'custom'
+            ? 'bg-amber-50/50 border-amber-500/70'
+            : 'bg-stone-50 border-stone-200/80'
+        }`}
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+            <Palette className="w-3.5 h-3.5 text-amber-600" /> 自訂背景（純色 / 圖片）
+          </span>
+          {paper.material === 'custom' && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-600 text-white">
+              使用中
+            </span>
+          )}
+        </div>
+
+        {/* Custom Color Swatches + Picker */}
+        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+          {CUSTOM_BG_SWATCHES.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => selectCustomColor(hex)}
+              className={`w-6 h-6 rounded-full border transition ${
+                paper.material === 'custom' &&
+                (paper.customBgColor || '').toLowerCase() === hex
+                  ? 'border-stone-900 scale-110 ring-2 ring-amber-400/60'
+                  : 'border-stone-300'
+              }`}
+              style={{ backgroundColor: hex }}
+              title={`自訂背景色 ${hex}`}
+            />
+          ))}
+          <input
+            type="color"
+            value={paper.customBgColor || '#f6f1e5'}
+            onChange={(e) => selectCustomColor(e.target.value)}
+            className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent"
+            title="挑選任意背景色"
+          />
+        </div>
+
+        {/* Custom Background Image Upload */}
+        <div className="space-y-2 pt-1 border-t border-stone-200/80">
+          <input
+            ref={bgFileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleBgFileChange}
+            className="hidden"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => bgFileInputRef.current?.click()}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-xs font-semibold text-stone-700 transition"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-amber-600" />
+              {customBgPreviewUrl ? '更換背景圖片' : '上傳自訂背景圖片'}
+            </button>
+            {customBgPreviewUrl && (
+              <button
+                type="button"
+                onClick={onClearCustomBg}
+                className="p-2 rounded-xl bg-white hover:bg-red-50 border border-stone-300 text-stone-500 hover:text-red-600 transition"
+                title="移除背景圖片"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {customBgPreviewUrl && (
+            <div className="space-y-2">
+              <div
+                onClick={() => onChange({ ...paper, material: 'custom' })}
+                className="relative h-16 w-full rounded-xl overflow-hidden border border-stone-300 cursor-pointer"
+                title="點擊套用自訂圖片背景"
+              >
+                <img
+                  src={customBgPreviewUrl}
+                  alt="自訂背景預覽"
+                  className="w-full h-full object-cover"
+                  style={{ opacity: paper.customBgImageOpacity ?? 1 }}
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="text-stone-600">背景圖片透明度</span>
+                  <span className="font-mono text-stone-500">
+                    {Math.round((paper.customBgImageOpacity ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.15}
+                  max={1}
+                  step={0.05}
+                  value={paper.customBgImageOpacity ?? 1}
+                  onChange={(e) =>
+                    onChange({
+                      ...paper,
+                      material: 'custom',
+                      customBgImageOpacity: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-stone-900"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
