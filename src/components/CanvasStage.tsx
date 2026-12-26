@@ -6,7 +6,10 @@ import {
   replayStrokes,
   StrokeDrawer,
 } from '../engine/inkEngine';
-import { renderPaperComposite } from '../engine/paperRenderer';
+import {
+  computeScrollTraceExtent,
+  renderPaperComposite,
+} from '../engine/paperRenderer';
 import type {
   BrushSettings,
   EraserMode,
@@ -31,6 +34,7 @@ interface CanvasStageProps {
   displayText: string;
   pageIndex: number;
   totalPages: number;
+  scrollPos: { x: number; y: number };
   strokes: StrokeRecord[];
   viewport: ViewportState;
   viewportUnlocked: boolean;
@@ -39,6 +43,7 @@ interface CanvasStageProps {
   wheelBehavior: WheelBehavior;
   bgRevision?: number;
   onViewportChange: (next: ViewportState) => void;
+  onScrollPosChange: (next: { x: number; y: number }) => void;
   onPageStep: (delta: -1 | 1) => void;
   onCommitStroke: (stroke: StrokeRecord) => void;
   onDeleteStrokes: (ids: string[]) => void;
@@ -63,6 +68,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   displayText,
   pageIndex,
   totalPages,
+  scrollPos,
   strokes,
   viewport,
   viewportUnlocked,
@@ -71,6 +77,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   wheelBehavior,
   bgRevision = 0,
   onViewportChange,
+  onScrollPosChange,
   onPageStep,
   onCommitStroke,
   onDeleteStrokes,
@@ -98,6 +105,23 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const activeBrush = useRef<BrushSettings>(brush);
   const lastStrokeCountRef = useRef<number>(0);
   const lastStrokeIdsKeyRef = useRef<string>('');
+  const lastScrollKeyRef = useRef<string>('0:0');
+
+  const isScroll = paper.layoutMode === 'scroll';
+  const scrollAxis: 'x' | 'y' = paper.direction === 'horizontal' ? 'y' : 'x';
+  const growSign: 1 | -1 =
+    paper.direction === 'horizontal'
+      ? 1
+      : (paper.verticalOrder ?? 'rtl') === 'ltr'
+        ? 1
+        : -1;
+  const effScrollX = isScroll && scrollAxis === 'x' ? scrollPos.x : 0;
+  const effScrollY = isScroll && scrollAxis === 'y' ? scrollPos.y : 0;
+
+  const scrollPosRef = useRef({ x: effScrollX, y: effScrollY });
+  useEffect(() => {
+    scrollPosRef.current = { x: effScrollX, y: effScrollY };
+  }, [effScrollX, effScrollY]);
 
   // Stroke-eraser & Lasso refs
   const pendingDeleteIds = useRef<Set<string>>(new Set());
@@ -111,6 +135,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     clientY: number;
     panX: number;
     panY: number;
+    scrollX: number;
+    scrollY: number;
   } | null>(null);
   const pinchStartRef = useRef<{
     dist: number;
@@ -167,7 +193,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
   }, [onSizeChange]);
 
-  // Render Background Layer (Paper + Grid + Trace for current page)
+  // Render Background Layer (Paper + Grid + Trace for current page or scroll window)
   const redrawBackground = useCallback(() => {
     const canvas = bgCanvasRef.current;
     if (!canvas || size.width === 0 || size.height === 0) return;
@@ -181,9 +207,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ctx.scale(dpr, dpr);
     renderPaperComposite(ctx, size.width, size.height, paper, trace, displayText, {
       pageIndex,
+      scrollX: effScrollX,
+      scrollY: effScrollY,
     });
     ctx.restore();
-  }, [size.width, size.height, paper, trace, displayText, pageIndex]);
+  }, [size.width, size.height, paper, trace, displayText, pageIndex, effScrollX, effScrollY]);
 
   useEffect(() => {
     void bgRevision;
@@ -250,7 +278,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      replayStrokes(ctx, list, size.width, size.height);
+      replayStrokes(ctx, list, size.width, size.height, effScrollX, effScrollY);
       ctx.restore();
 
       if (!excludeIds || excludeIds.size === 0) {
@@ -259,12 +287,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           strokes.length > 0
             ? `${strokes[0].id}:${strokes[strokes.length - 1].id}:${strokes.length}`
             : '';
+        lastScrollKeyRef.current = `${effScrollX}:${effScrollY}`;
       }
     },
-    [size.width, size.height, strokes]
+    [size.width, size.height, strokes, effScrollX, effScrollY]
   );
 
-  // Replay if size changed or strokes array changed (undo/redo/delete/page switch)
+  // Replay if size changed, scroll changed, or strokes array changed (undo/redo/delete/page switch)
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas || size.width === 0 || size.height === 0) return;
@@ -276,15 +305,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       strokes.length > 0
         ? `${strokes[0].id}:${strokes[strokes.length - 1].id}:${strokes.length}`
         : '';
+    const scrollKey = `${effScrollX}:${effScrollY}`;
 
     if (
       resized ||
       strokes.length !== lastStrokeCountRef.current ||
-      idsKey !== lastStrokeIdsKeyRef.current
+      idsKey !== lastStrokeIdsKeyRef.current ||
+      scrollKey !== lastScrollKeyRef.current
     ) {
       redrawInkLayer();
     }
-  }, [size.width, size.height, strokes, redrawInkLayer]);
+  }, [size.width, size.height, strokes, effScrollX, effScrollY, redrawInkLayer]);
 
   // Repaint canvases when returning from background / bfcache on tablets (iPadOS / Android)
   useEffect(() => {
@@ -303,18 +334,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
   }, [redrawBackground, redrawInkLayer]);
 
-  // Draw lasso overlay
+  // Draw lasso overlay (points in document coordinates)
   const drawLassoOverlay = useCallback((pts: Array<{ x: number; y: number }>) => {
     const overlay = overlayCanvasRef.current;
     if (!overlay) return;
     const ctx = overlay.getContext('2d');
     if (!ctx) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const sp = scrollPosRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
 
     if (pts.length < 2) return;
     ctx.save();
+    ctx.translate(-sp.x, -sp.y);
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) {
@@ -330,16 +363,18 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ctx.restore();
   }, [size.width, size.height]);
 
-  // Draw stroke-eraser cursor circle
+  // Draw stroke-eraser cursor circle (document coordinates)
   const drawEraserRing = useCallback((x: number, y: number, radius: number) => {
     const overlay = overlayCanvasRef.current;
     if (!overlay) return;
     const ctx = overlay.getContext('2d');
     if (!ctx) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const sp = scrollPosRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
     ctx.save();
+    ctx.translate(-sp.x, -sp.y);
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
@@ -363,6 +398,46 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     [size.width, size.height]
   );
 
+  // Compute dynamic infinite scroll range along the active scroll axis
+  const computeMaxScrollOffset = useCallback(() => {
+    if (!isScroll || size.width <= 0 || size.height <= 0) return 0;
+    const traceExtent = computeScrollTraceExtent(
+      size.width,
+      size.height,
+      paper,
+      trace,
+      displayText
+    );
+    let strokeExtent = 0;
+    for (let s = 0; s < strokes.length; s++) {
+      const pts = strokes[s].points;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const dist =
+          scrollAxis === 'y'
+            ? p.y
+            : growSign === 1
+              ? p.x
+              : size.width - p.x;
+        if (dist > strokeExtent) strokeExtent = dist;
+      }
+    }
+    const viewportSpan = scrollAxis === 'y' ? size.height : size.width;
+    const curMag =
+      scrollAxis === 'y'
+        ? Math.max(0, effScrollY)
+        : growSign === 1
+          ? Math.max(0, effScrollX)
+          : Math.max(0, -effScrollX);
+    const totalSpan = Math.max(
+      viewportSpan * 2.2,
+      traceExtent + viewportSpan * 0.5,
+      strokeExtent + viewportSpan * 0.8,
+      curMag + viewportSpan * 1.6
+    );
+    return Math.max(viewportSpan, totalSpan - viewportSpan);
+  }, [isScroll, size.width, size.height, paper, trace, displayText, strokes, scrollAxis, growSign, effScrollX, effScrollY]);
+
   // Wheel handler: Ctrl+wheel zooms; normal wheel scrolls along writing direction or flips pages
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
@@ -378,10 +453,31 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         return;
       }
 
-      const now = performance.now();
       const absX = Math.abs(e.deltaX);
       const absY = Math.abs(e.deltaY);
       const primaryDelta = absY >= absX ? e.deltaY : e.deltaX;
+
+      // Continuous infinite scroll mode: wheel always advances smoothly along scroll axis
+      if (isScroll) {
+        const sp = scrollPosRef.current;
+        if (scrollAxis === 'y') {
+          const step = clamp(e.deltaY || primaryDelta, -180, 180) * 0.9;
+          onScrollPosChange({ x: 0, y: Math.max(0, sp.y + step) });
+        } else if (growSign === 1) {
+          // Vertical LTR (infinite right): wheel down or swipe right advances rightward
+          const raw = absX > absY ? e.deltaX : e.deltaY;
+          const step = clamp(raw, -180, 180) * 0.9;
+          onScrollPosChange({ x: Math.max(0, sp.x + step), y: 0 });
+        } else {
+          // Vertical RTL (infinite left): wheel down or swipe left advances leftward (more negative X)
+          const raw = absX > absY ? e.deltaX : -e.deltaY;
+          const step = clamp(raw, -180, 180) * 0.9;
+          onScrollPosChange({ x: Math.min(0, sp.x + step), y: 0 });
+        }
+        return;
+      }
+
+      const now = performance.now();
 
       if (wheelBehavior === 'page') {
         if (Math.abs(primaryDelta) > 12 && now - lastWheelPageTime.current > 260) {
@@ -410,14 +506,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       } else {
         const step = clamp(primaryDelta, -120, 120) * 0.85;
         if (paper.direction === 'vertical') {
-          // Vertical right-to-left: scrolling down advances to columns on the left (shift sheet right)
           if (e.shiftKey) {
             nextPanY -= step;
           } else {
-            nextPanX += step;
+            nextPanX += (paper.verticalOrder ?? 'rtl') === 'ltr' ? -step : step;
           }
         } else {
-          // Horizontal left-to-right: scrolling down advances to lower rows (shift sheet up)
           if (e.shiftKey) {
             nextPanX -= step;
           } else {
@@ -429,10 +523,22 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const clamped = clampPan(nextPanX, nextPanY, vp.zoom);
       onViewportChange({ zoom: vp.zoom, ...clamped });
     },
-    [wheelBehavior, paper.direction, totalPages, clampPan, onViewportChange, onPageStep]
+    [
+      wheelBehavior,
+      isScroll,
+      scrollAxis,
+      growSign,
+      paper.direction,
+      paper.verticalOrder,
+      totalPages,
+      clampPan,
+      onViewportChange,
+      onScrollPosChange,
+      onPageStep,
+    ]
   );
 
-  // Interactive 2D Scrollbar drag handler (X and Y axes)
+  // Interactive Scrollbar drag handler (works for both Continuous Scroll and Zoomed Pan)
   const handleScrollbarPointerDown = (
     axis: 'x' | 'y',
     e: React.PointerEvent<HTMLDivElement>
@@ -443,16 +549,45 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     target.setPointerCapture(e.pointerId);
 
     const startClient = axis === 'x' ? e.clientX : e.clientY;
+    const trackLen = Math.max(80, (axis === 'x' ? size.width : size.height) - 48);
+
+    if (isScroll && axis === scrollAxis) {
+      const startScroll = axis === 'x' ? scrollPosRef.current.x : scrollPosRef.current.y;
+      const maxOffset = computeMaxScrollOffset();
+
+      const onMove = (ev: PointerEvent) => {
+        const delta = (axis === 'x' ? ev.clientX : ev.clientY) - startClient;
+        const deltaDoc = (delta / trackLen) * maxOffset;
+        if (axis === 'y') {
+          onScrollPosChange({ x: 0, y: clamp(startScroll + deltaDoc, 0, maxOffset) });
+        } else if (growSign === 1) {
+          onScrollPosChange({ x: clamp(startScroll + deltaDoc, 0, maxOffset), y: 0 });
+        } else {
+          // RTL: moving thumb left decreases scrollX (more negative)
+          onScrollPosChange({ x: clamp(startScroll + deltaDoc, -maxOffset, 0), y: 0 });
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      return;
+    }
+
     const startPan = axis === 'x' ? viewportRef.current.panX : viewportRef.current.panY;
     const maxPan =
       axis === 'x'
         ? Math.max(80, size.width * viewportRef.current.zoom * 0.65)
         : Math.max(80, size.height * viewportRef.current.zoom * 0.65);
-    const trackLen = Math.max(80, (axis === 'x' ? size.width : size.height) - 48);
 
     const onMove = (ev: PointerEvent) => {
       const delta = (axis === 'x' ? ev.clientX : ev.clientY) - startClient;
-      // Moving scrollbar thumb right/down shifts sheet left/up (negative pan)
       const nextPan = clamp(startPan - (delta / trackLen) * (maxPan * 2), -maxPan, maxPan);
       const vp = viewportRef.current;
       onViewportChange(
@@ -595,12 +730,19 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         clientY: e.clientY,
         panX: viewportRef.current.panX,
         panY: viewportRef.current.panY,
+        scrollX: scrollPosRef.current.x,
+        scrollY: scrollPosRef.current.y,
       };
       return;
     }
 
     const rect = canvas.getBoundingClientRect();
-    const pts = extractPointerPoints(e.nativeEvent, rect, viewportRef.current.zoom);
+    const sp = scrollPosRef.current;
+    const rawPts = extractPointerPoints(e.nativeEvent, rect, viewportRef.current.zoom);
+    const pts =
+      sp.x !== 0 || sp.y !== 0
+        ? rawPts.map((p) => ({ ...p, x: p.x + sp.x, y: p.y + sp.y }))
+        : rawPts;
     if (pts.length === 0) return;
 
     const firstPt = pts[0];
@@ -658,7 +800,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
     drawer.begin(ctx, pts[0]);
     for (let i = 1; i < pts.length; i++) {
       drawer.move(ctx, pts[i]);
@@ -705,17 +847,46 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (activeTool.current === 'pan' && panStartRef.current) {
       const dx = e.clientX - panStartRef.current.clientX;
       const dy = e.clientY - panStartRef.current.clientY;
+      const vp = viewportRef.current;
+      if (isScroll) {
+        const z = Math.max(0.5, vp.zoom);
+        if (scrollAxis === 'y') {
+          onScrollPosChange({ x: 0, y: Math.max(0, panStartRef.current.scrollY - dy / z) });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(panStartRef.current.panX + dx, vp.panY, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: clamped.panX, panY: vp.panY });
+          }
+        } else if (growSign === 1) {
+          onScrollPosChange({ x: Math.max(0, panStartRef.current.scrollX - dx / z), y: 0 });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(vp.panX, panStartRef.current.panY + dy, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
+          }
+        } else {
+          onScrollPosChange({ x: Math.min(0, panStartRef.current.scrollX - dx / z), y: 0 });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(vp.panX, panStartRef.current.panY + dy, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
+          }
+        }
+        return;
+      }
       const clamped = clampPan(
         panStartRef.current.panX + dx,
         panStartRef.current.panY + dy,
-        viewportRef.current.zoom
+        vp.zoom
       );
-      onViewportChange({ zoom: viewportRef.current.zoom, ...clamped });
+      onViewportChange({ zoom: vp.zoom, ...clamped });
       return;
     }
 
     const rect = canvas.getBoundingClientRect();
-    const pts = extractPointerPoints(e.nativeEvent, rect, viewportRef.current.zoom);
+    const sp = scrollPosRef.current;
+    const rawPts = extractPointerPoints(e.nativeEvent, rect, viewportRef.current.zoom);
+    const pts =
+      sp.x !== 0 || sp.y !== 0
+        ? rawPts.map((p) => ({ ...p, x: p.x + sp.x, y: p.y + sp.y }))
+        : rawPts;
     if (pts.length === 0) return;
     const last = pts[pts.length - 1];
 
@@ -755,7 +926,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
     for (let i = 0; i < pts.length; i++) {
       activeDrawer.current.move(ctx, pts[i]);
       activePoints.current.push(pts[i]);
@@ -843,19 +1014,40 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       ? 'cursor-cell'
       : 'cursor-crosshair';
 
-  const showScrollbars =
+  const showZoomScrollbars =
     size.width > 0 &&
     size.height > 0 &&
     (viewport.zoom > 1.01 ||
       Math.abs(viewport.panX) > 2 ||
       Math.abs(viewport.panY) > 2);
 
+  const showXBar = size.width > 0 && ((isScroll && scrollAxis === 'x') || showZoomScrollbars);
+  const showYBar = size.height > 0 && ((isScroll && scrollAxis === 'y') || showZoomScrollbars);
+
   const maxPanX = Math.max(80, size.width * viewport.zoom * 0.65);
   const maxPanY = Math.max(80, size.height * viewport.zoom * 0.65);
-  const thumbRatio = clamp(1 / Math.max(1, viewport.zoom), 0.18, 0.72);
-  // PanX > 0 means sheet shifted right (viewing left side), so scroll ratio goes 0..1
-  const normX = clamp(0.5 - viewport.panX / (maxPanX * 2), 0, 1);
-  const normY = clamp(0.5 - viewport.panY / (maxPanY * 2), 0, 1);
+  const maxScrollOffset = isScroll ? computeMaxScrollOffset() : 1;
+
+  const xThumbRatio =
+    isScroll && scrollAxis === 'x'
+      ? clamp(size.width / Math.max(size.width * 1.5, maxScrollOffset + size.width), 0.14, 0.58)
+      : clamp(1 / Math.max(1, viewport.zoom), 0.18, 0.72);
+  const yThumbRatio =
+    isScroll && scrollAxis === 'y'
+      ? clamp(size.height / Math.max(size.height * 1.5, maxScrollOffset + size.height), 0.14, 0.58)
+      : clamp(1 / Math.max(1, viewport.zoom), 0.18, 0.72);
+
+  const normX =
+    isScroll && scrollAxis === 'x'
+      ? growSign === 1
+        ? clamp(effScrollX / maxScrollOffset, 0, 1)
+        : clamp(1 + effScrollX / maxScrollOffset, 0, 1)
+      : clamp(0.5 - viewport.panX / (maxPanX * 2), 0, 1);
+
+  const normY =
+    isScroll && scrollAxis === 'y'
+      ? clamp(effScrollY / maxScrollOffset, 0, 1)
+      : clamp(0.5 - viewport.panY / (maxPanY * 2), 0, 1);
 
   return (
     <div
@@ -889,39 +1081,38 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         />
       </div>
 
-      {/* Desktop / Zoomed 2D Scrollbars (Horizontal + Vertical) */}
-      {showScrollbars && (
-        <>
-          {/* Horizontal Scrollbar (Bottom) */}
+      {/* Horizontal Scrollbar (Bottom) */}
+      {showXBar && (
+        <div
+          className="absolute bottom-1.5 left-3 right-6 h-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex items-center"
+          title="左右捲動條（可拖曳）"
+        >
           <div
-            className="absolute bottom-1.5 left-3 right-6 h-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex items-center"
-            title="左右捲動條（可拖曳）"
-          >
-            <div
-              onPointerDown={(e) => handleScrollbarPointerDown('x', e)}
-              className="absolute h-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ew-resize transition-colors"
-              style={{
-                width: `${thumbRatio * 100}%`,
-                left: `${normX * (1 - thumbRatio) * 100}%`,
-              }}
-            />
-          </div>
+            onPointerDown={(e) => handleScrollbarPointerDown('x', e)}
+            className="absolute h-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ew-resize transition-colors"
+            style={{
+              width: `${xThumbRatio * 100}%`,
+              left: `${normX * (1 - xThumbRatio) * 100}%`,
+            }}
+          />
+        </div>
+      )}
 
-          {/* Vertical Scrollbar (Right) */}
+      {/* Vertical Scrollbar (Right) */}
+      {showYBar && (
+        <div
+          className="absolute top-3 bottom-6 right-1.5 w-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex justify-center"
+          title="上下捲動條（可拖曳）"
+        >
           <div
-            className="absolute top-3 bottom-6 right-1.5 w-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex justify-center"
-            title="上下捲動條（可拖曳）"
-          >
-            <div
-              onPointerDown={(e) => handleScrollbarPointerDown('y', e)}
-              className="absolute w-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ns-resize transition-colors"
-              style={{
-                height: `${thumbRatio * 100}%`,
-                top: `${normY * (1 - thumbRatio) * 100}%`,
-              }}
-            />
-          </div>
-        </>
+            onPointerDown={(e) => handleScrollbarPointerDown('y', e)}
+            className="absolute w-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ns-resize transition-colors"
+            style={{
+              height: `${yThumbRatio * 100}%`,
+              top: `${normY * (1 - yThumbRatio) * 100}%`,
+            }}
+          />
+        </div>
       )}
 
       {/* Live stylus telemetry indicator */}

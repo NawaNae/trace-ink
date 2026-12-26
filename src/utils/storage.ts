@@ -13,7 +13,7 @@ const STORE_ARTWORKS = 'artworks';
 const STORE_FONTS = 'custom_fonts';
 const STORE_ASSETS = 'custom_assets';
 const CUSTOM_BG_KEY = 'custom-bg-image';
-const SETTINGS_KEY = 'trace-ink-settings-v2';
+const SETTINGS_KEY = 'trace-ink-settings-v3';
 
 export interface PersistedSettings {
   brush: BrushSettings;
@@ -24,11 +24,36 @@ export interface PersistedSettings {
 
 export function loadPersistedSettings(): Partial<PersistedSettings> | null {
   try {
-    const raw =
-      localStorage.getItem(SETTINGS_KEY) ||
+    const rawV3 = localStorage.getItem(SETTINGS_KEY);
+    if (rawV3) {
+      return JSON.parse(rawV3) as Partial<PersistedSettings>;
+    }
+    const rawLegacy =
+      localStorage.getItem('trace-ink-settings-v2') ||
       localStorage.getItem('trace-ink-settings-v1');
-    if (!raw) return null;
-    return JSON.parse(raw) as Partial<PersistedSettings>;
+    if (!rawLegacy) return null;
+    const parsed = JSON.parse(rawLegacy) as Partial<PersistedSettings>;
+    // Calibrate legacy oversized brush defaults when migrating from v1/v2
+    if (parsed.brush) {
+      const legacyDefaultSizes: Record<string, [number, number]> = {
+        fude: [22, 10],
+        jianhao: [16, 8],
+        fountain: [6.5, 3.5],
+        flatPen: [12, 7],
+        brushPen: [10, 5.5],
+        gelPen: [3.8, 2.5],
+        ballpoint: [2.8, 2.0],
+        pencil: [5.5, 3.5],
+        chalk: [14, 8],
+        marker: [18, 10],
+        watercolor: [26, 14],
+      };
+      const pair = legacyDefaultSizes[parsed.brush.type];
+      if (pair && parsed.brush.size === pair[0]) {
+        parsed.brush = { ...parsed.brush, size: pair[1] };
+      }
+    }
+    return parsed;
   } catch {
     return null;
   }

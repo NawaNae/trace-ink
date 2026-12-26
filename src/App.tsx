@@ -153,9 +153,18 @@ export function App() {
   const [undoHistory, setUndoHistory] = useState<Record<number, StrokeRecord[][]>>({});
   const [redoHistory, setRedoHistory] = useState<Record<number, StrokeRecord[][]>>({});
 
-  // Viewport Pan/Zoom & Anti-accidental-touch Lock
+  // Viewport Pan/Zoom, Continuous Scroll offset & Anti-accidental-touch Lock
   const [viewport, setViewport] = useState<ViewportState>(DEFAULT_VIEWPORT);
+  const [scrollPos, setScrollPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [viewportUnlocked, setViewportUnlocked] = useState<boolean>(false);
+
+  // Reset scroll position when switching layout mode or scroll axis direction
+  useEffect(() => {
+    setScrollPos({ x: 0, y: 0 });
+    if (paper.layoutMode === 'scroll') {
+      setPageIndex(0);
+    }
+  }, [paper.layoutMode, paper.direction, paper.verticalOrder]);
 
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const [modalState, setModalState] = useState<{
@@ -685,6 +694,8 @@ export function App() {
     (options: ExportOptions): string | null => {
       const { width, height } = stageSize;
       if (width <= 0 || height <= 0) return null;
+      const sx = paper.layoutMode === 'scroll' ? scrollPos.x : 0;
+      const sy = paper.layoutMode === 'scroll' ? scrollPos.y : 0;
       const canvas = renderCompositeCanvas(
         width,
         height,
@@ -693,16 +704,20 @@ export function App() {
         displayText,
         currentStrokes,
         options,
-        pageIndex
+        pageIndex,
+        sx,
+        sy
       );
       return canvas.toDataURL('image/png');
     },
-    [stageSize, paper, trace, displayText, currentStrokes, pageIndex]
+    [stageSize, paper, trace, displayText, currentStrokes, pageIndex, scrollPos]
   );
 
   const handleSaveArtwork = useCallback(
     async (title: string, options: ExportOptions) => {
       const { width, height } = stageSize;
+      const sx = paper.layoutMode === 'scroll' ? scrollPos.x : 0;
+      const sy = paper.layoutMode === 'scroll' ? scrollPos.y : 0;
       const canvas = renderCompositeCanvas(
         width,
         height,
@@ -711,7 +726,9 @@ export function App() {
         displayText,
         currentStrokes,
         options,
-        pageIndex
+        pageIndex,
+        sx,
+        sy
       );
       const dataUrl = canvas.toDataURL('image/png');
       const thumbnailUrl = createThumbnail(canvas);
@@ -738,7 +755,7 @@ export function App() {
       await saveArtwork(item);
       setArtworks((prev) => [item, ...prev]);
     },
-    [stageSize, brush.type, paper, trace, displayText, currentStrokes, pageIndex]
+    [stageSize, brush.type, paper, trace, displayText, currentStrokes, pageIndex, scrollPos.x, scrollPos.y]
   );
 
   const handleDeleteArtwork = useCallback(
@@ -820,9 +837,11 @@ export function App() {
       {!zenFullscreen && (
         <header className="safe-top z-20 flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-red-700 flex items-center justify-center text-white font-serif font-bold text-sm shadow-sm shrink-0">
-              墨
-            </div>
+            <img
+              src="./favicon.svg"
+              alt="墨跡臨摹"
+              className="w-7 h-7 rounded-lg shadow-sm shrink-0"
+            />
             <div className="min-w-0">
               <h1 className="text-sm font-semibold tracking-wide leading-tight truncate">
                 墨跡臨摹
@@ -1002,8 +1021,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Right: Dedicated Page Turn Controls (Anti-accidental-touch) */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right: Mode Toggle (Paged / Continuous Scroll) + Page Turn or Scroll Line Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
             className={`flex items-center rounded-xl border overflow-hidden ${
               effectiveDarkUi
@@ -1013,39 +1032,139 @@ export function App() {
           >
             <button
               type="button"
-              onClick={() => handlePageStep(-1)}
-              disabled={pageIndex <= 0}
-              className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
-              title="上一頁 (PageUp)"
+              onClick={() => setPaper((p) => ({ ...p, layoutMode: 'paged' }))}
+              className={`px-2 py-1 text-[11px] font-semibold transition ${
+                (paper.layoutMode ?? 'paged') === 'paged'
+                  ? 'bg-amber-600 text-white'
+                  : 'hover:bg-amber-500/15'
+              }`}
+              title="分頁模式"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              分頁
             </button>
-            <span className="px-2 text-[11px] font-mono">
-              {pageIndex + 1} / {totalPages}
-            </span>
             <button
               type="button"
-              onClick={() => handlePageStep(1)}
-              disabled={pageIndex >= totalPages - 1}
-              className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
-              title="下一頁 (PageDown)"
+              onClick={() =>
+                setPaper((p) => ({
+                  ...p,
+                  layoutMode: 'scroll',
+                  scrollLineCells: p.scrollLineCells ?? 5,
+                  verticalOrder:
+                    p.direction === 'vertical'
+                      ? p.verticalOrder ?? 'ltr'
+                      : p.verticalOrder,
+                }))
+              }
+              className={`px-2 py-1 text-[11px] font-semibold transition ${
+                paper.layoutMode === 'scroll'
+                  ? 'bg-amber-600 text-white'
+                  : 'hover:bg-amber-500/15'
+              }`}
+              title="連續無限捲動模式"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              捲軸
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleAddPage}
-            className={`p-1.5 rounded-xl border transition ${
-              effectiveDarkUi
-                ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
-                : 'bg-white border-stone-300 hover:bg-stone-50'
-            }`}
-            title="新增空白頁"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-          </button>
+          {paper.layoutMode === 'scroll' ? (
+            <>
+              <div
+                className={`flex items-center rounded-xl border overflow-hidden ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700'
+                    : 'bg-white border-stone-300'
+                }`}
+                title="每行/列字數"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPaper((p) => ({
+                      ...p,
+                      scrollLineCells: Math.max(3, (p.scrollLineCells ?? 5) - 1),
+                    }))
+                  }
+                  className="px-1.5 py-1 hover:bg-amber-500/15 transition"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="px-1.5 text-[11px] font-mono">
+                  {paper.scrollLineCells ?? 5}字/行
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPaper((p) => ({
+                      ...p,
+                      scrollLineCells: Math.min(16, (p.scrollLineCells ?? 5) + 1),
+                    }))
+                  }
+                  className="px-1.5 py-1 hover:bg-amber-500/15 transition"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+              {(Math.abs(scrollPos.x) > 4 || Math.abs(scrollPos.y) > 4) && (
+                <button
+                  type="button"
+                  onClick={() => setScrollPos({ x: 0, y: 0 })}
+                  className={`px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                    effectiveDarkUi
+                      ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                      : 'bg-white border-stone-300 hover:bg-stone-50'
+                  }`}
+                  title="捲回起點"
+                >
+                  回起點
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div
+                className={`flex items-center rounded-xl border overflow-hidden ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700'
+                    : 'bg-white border-stone-300'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handlePageStep(-1)}
+                  disabled={pageIndex <= 0}
+                  className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+                  title="上一頁 (PageUp)"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-2 text-[11px] font-mono">
+                  {pageIndex + 1} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handlePageStep(1)}
+                  disabled={pageIndex >= totalPages - 1}
+                  className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+                  title="下一頁 (PageDown)"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddPage}
+                className={`p-1.5 rounded-xl border transition ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                    : 'bg-white border-stone-300 hover:bg-stone-50'
+                }`}
+                title="新增空白頁"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
       )}
@@ -1079,6 +1198,7 @@ export function App() {
           displayText={displayText}
           pageIndex={pageIndex}
           totalPages={totalPages}
+          scrollPos={scrollPos}
           strokes={currentStrokes}
           viewport={viewport}
           viewportUnlocked={viewportUnlocked}
@@ -1087,6 +1207,7 @@ export function App() {
           wheelBehavior={prefs.wheelBehavior}
           bgRevision={bgRevision}
           onViewportChange={setViewport}
+          onScrollPosChange={setScrollPos}
           onPageStep={handlePageStep}
           onCommitStroke={handleCommitStroke}
           onDeleteStrokes={handleDeleteStrokes}

@@ -218,8 +218,8 @@ function drawBrushStamp(
     ctx.rotate(nibAngle);
     ctx.fillStyle = brush.color;
     ctx.globalAlpha = brush.opacity * clamp(0.76 + pressure * 0.24, 0.5, 1);
-    const nibWidth = r * 1.5;
-    const nibThickness = Math.max(0.55, r * 0.36);
+    const nibWidth = r * 1.32;
+    const nibThickness = Math.max(0.5, r * 0.34);
     ctx.beginPath();
     ctx.ellipse(0, 0, nibWidth, nibThickness, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -370,19 +370,19 @@ export class StrokeDrawer {
     switch (this.brush.type) {
       case 'gelPen':
       case 'ballpoint':
-        return Math.max(0.55, base * lerp(0.78, 1.12, pressure));
+        return Math.max(0.5, base * lerp(0.76, 1.08, pressure));
       case 'marker':
-        return Math.max(1.2, base * lerp(0.85, 1.08, pressure));
+        return Math.max(1.0, base * lerp(0.84, 1.06, pressure));
       case 'fude':
-        return Math.max(0.65, base * lerp(0.16, 1.32, pressure));
+        return Math.max(0.6, base * lerp(0.18, 1.18, pressure));
       case 'jianhao':
-        return Math.max(0.65, base * lerp(0.24, 1.22, pressure));
+        return Math.max(0.6, base * lerp(0.24, 1.14, pressure));
       case 'brushPen':
-        return Math.max(0.6, base * lerp(0.22, 1.2, pressure));
+        return Math.max(0.55, base * lerp(0.22, 1.12, pressure));
       case 'flatPen':
-        return Math.max(0.8, base * lerp(0.62, 1.12, pressure));
+        return Math.max(0.75, base * lerp(0.6, 1.08, pressure));
       default:
-        return Math.max(0.6, base * lerp(0.36, 1.15, pressure));
+        return Math.max(0.55, base * lerp(0.36, 1.1, pressure));
     }
   }
 
@@ -521,24 +521,63 @@ export class StrokeDrawer {
 }
 
 /**
- * Replays an entire list of recorded strokes onto a canvas context (for undo/redo, resize, export).
+ * Replays an entire list of recorded strokes onto a canvas context (for undo/redo, resize, scroll, export).
+ * Supports optional virtual scroll offset (scrollX, scrollY) with fast AABB viewport culling.
  */
 export function replayStrokes(
   ctx: CanvasRenderingContext2D,
   strokes: StrokeRecord[],
   width: number,
-  height: number
+  height: number,
+  scrollX = 0,
+  scrollY = 0
 ): void {
   ctx.clearRect(0, 0, width, height);
+  if (strokes.length === 0) return;
+
+  const hasScroll = scrollX !== 0 || scrollY !== 0;
+  ctx.save();
+  if (hasScroll) {
+    ctx.translate(-scrollX, -scrollY);
+  }
+
   for (let s = 0; s < strokes.length; s++) {
     const stroke = strokes[s];
-    if (stroke.points.length === 0) continue;
+    const pts = stroke.points;
+    if (pts.length === 0) continue;
+
+    // Fast AABB culling when scrolled
+    if (hasScroll) {
+      const margin = Math.max(24, stroke.brush.size * 2);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      if (
+        maxX < scrollX - margin ||
+        minX > scrollX + width + margin ||
+        maxY < scrollY - margin ||
+        minY > scrollY + height + margin
+      ) {
+        continue;
+      }
+    }
+
     const drawer = new StrokeDrawer(stroke.brush, 1337 + s * 97);
-    drawer.begin(ctx, stroke.points[0]);
-    for (let i = 1; i < stroke.points.length; i++) {
-      drawer.move(ctx, stroke.points[i]);
+    drawer.begin(ctx, pts[0]);
+    for (let i = 1; i < pts.length; i++) {
+      drawer.move(ctx, pts[i]);
     }
   }
+
+  ctx.restore();
 }
 
 /* ---------------- Stroke Eraser & Lasso Geometry Helpers ---------------- */

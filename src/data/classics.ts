@@ -170,7 +170,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     author: '唐・李白',
     category: 'poetry',
     recommendedDirection: 'vertical',
-    content: '床前明月光，疑是地上霜。舉頭望明月，低頭思故鄉。',
+    content: '床前明月光，\n疑是地上霜。\n舉頭望明月，\n低頭思故鄉。',
   },
   {
     id: 'chunxiao',
@@ -178,7 +178,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     author: '唐・孟浩然',
     category: 'poetry',
     recommendedDirection: 'vertical',
-    content: '春眠不覺曉，處處聞啼鳥。夜來風雨聲，花落知多少。',
+    content: '春眠不覺曉，\n處處聞啼鳥。\n夜來風雨聲，\n花落知多少。',
   },
   {
     id: 'dengguanquelou',
@@ -186,7 +186,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     author: '唐・王之渙',
     category: 'poetry',
     recommendedDirection: 'vertical',
-    content: '白日依山盡，黃河入海流。欲窮千里目，更上一層樓。',
+    content: '白日依山盡，\n黃河入海流。\n欲窮千里目，\n更上一層樓。',
   },
   {
     id: 'jiangxue',
@@ -194,7 +194,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     author: '唐・柳宗元',
     category: 'poetry',
     recommendedDirection: 'vertical',
-    content: '千山鳥飛絕，萬徑人蹤滅。孤舟簑笠翁，獨釣寒江雪。',
+    content: '千山鳥飛絕，\n萬徑人蹤滅。\n孤舟簑笠翁，\n獨釣寒江雪。',
   },
   {
     id: 'jiangjinjiu',
@@ -203,7 +203,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     category: 'poetry',
     recommendedDirection: 'vertical',
     content:
-      '君不見，黃河之水天上來，奔流到海不復回。君不見，高堂明鏡悲白髮，朝如青絲暮成雪。人生得意須盡歡，莫使金樽空對月。天生我材必有用，千金散盡還復來。烹羊宰牛且為樂，會須一飲三百杯。岑夫子，丹丘生，將進酒，杯莫停。與君歌一曲，請君為我傾耳聽。鐘鼓饌玉不足貴，但願長醉不復醒。古來聖賢皆寂寞，惟有飲者留其名。陳王昔時宴平樂，斗酒十千恣歡謔。主人何為言少錢，徑須沽取對君酌。五花馬，千金裘，呼兒將出換美酒，與爾同銷萬古愁。',
+      '君不見，黃河之水天上來，奔流到海不復回。\n君不見，高堂明鏡悲白髮，朝如青絲暮成雪。\n人生得意須盡歡，莫使金樽空對月。\n天生我材必有用，千金散盡還復來。\n烹羊宰牛且為樂，會須一飲三百杯。\n岑夫子，丹丘生，將進酒，杯莫停。\n與君歌一曲，請君為我傾耳聽。\n鐘鼓饌玉不足貴，但願長醉不復醒。\n古來聖賢皆寂寞，惟有飲者留其名。\n陳王昔時宴平樂，斗酒十千恣歡謔。\n主人何為言少錢，徑須沽取對君酌。\n五花馬，千金裘，\n呼兒將出換美酒，與爾同銷萬古愁。',
   },
   {
     id: 'shuidiaogetou',
@@ -212,7 +212,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     category: 'poetry',
     recommendedDirection: 'vertical',
     content:
-      '明月幾時有，把酒問青天。不知天上宮闕，今夕是何年。我欲乘風歸去，又恐瓊樓玉宇，高處不勝寒。起舞弄清影，何似在人間。轉朱閣，低綺戶，照無眠。不應有恨，何事長向別時圓。人有悲歡離合，月有陰晴圓缺，此事古難全。但願人長久，千里共嬋娟。',
+      '明月幾時有，把酒問青天。\n不知天上宮闕，今夕是何年。\n我欲乘風歸去，又恐瓊樓玉宇，高處不勝寒。\n起舞弄清影，何似在人間。\n\n轉朱閣，低綺戶，照無眠。\n不應有恨，何事長向別時圓。\n人有悲歡離合，月有陰晴圓缺，此事古難全。\n但願人長久，千里共嬋娟。',
   },
   {
     id: 'lantingxu',
@@ -442,7 +442,7 @@ export const CLASSIC_WORKS: ClassicWork[] = [
     category: 'japanese',
     recommendedDirection: 'vertical',
     content:
-      '古池や蛙飛びこむ水の音。閑さや岩にしみ入る蝉の声。五月雨を集めて早し最上川。',
+      '古池や蛙飛びこむ水の音。\n閑さや岩にしみ入る蝉の声。\n五月雨を集めて早し最上川。',
   },
 
   // ================= 基礎練字 =================

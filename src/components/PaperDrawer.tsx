@@ -282,9 +282,94 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
         </div>
       </div>
 
-      {/* Writing Direction */}
-      <div>
-        <span className="block text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">
+      {/* Layout Mode: Paged vs Continuous Infinite Scroll */}
+      <div className="space-y-2.5 bg-stone-50 rounded-2xl p-3.5 border border-stone-200/70">
+        <span className="block text-xs font-semibold text-stone-500 uppercase tracking-wider">
+          紙張捲動模式
+        </span>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onChange({ ...paper, layoutMode: 'paged' })}
+            className={`py-2 px-2 rounded-xl text-xs font-medium border transition ${
+              (paper.layoutMode ?? 'paged') === 'paged'
+                ? 'bg-stone-900 text-amber-50 border-stone-900'
+                : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+            }`}
+          >
+            分頁模式
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...paper,
+                layoutMode: 'scroll',
+                scrollLineCells: paper.scrollLineCells ?? 5,
+                verticalOrder:
+                  paper.direction === 'vertical'
+                    ? paper.verticalOrder ?? 'ltr'
+                    : paper.verticalOrder,
+              })
+            }
+            className={`py-2 px-2 rounded-xl text-xs font-medium border transition ${
+              paper.layoutMode === 'scroll'
+                ? 'bg-stone-900 text-amber-50 border-stone-900'
+                : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+            }`}
+          >
+            連續捲軸（無限延展）
+          </button>
+        </div>
+
+        {paper.layoutMode === 'scroll' && (
+          <div className="pt-1 space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="text-stone-600 font-medium">
+                {paper.direction === 'horizontal'
+                  ? '每列字數（無限往下）'
+                  : (paper.verticalOrder ?? 'rtl') === 'ltr'
+                    ? '每行字數（無限往右）'
+                    : '每行字數（無限往左）'}
+              </span>
+              <span className="font-mono text-stone-700 font-semibold">
+                {paper.scrollLineCells ?? 5} 字
+              </span>
+            </div>
+            <input
+              type="range"
+              min={3}
+              max={16}
+              step={1}
+              value={paper.scrollLineCells ?? 5}
+              onChange={(e) =>
+                onChange({ ...paper, scrollLineCells: Number(e.target.value) })
+              }
+              className="w-full accent-stone-900"
+            />
+            <div className="flex items-center gap-1.5">
+              {[4, 5, 6, 7, 8, 10].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => onChange({ ...paper, scrollLineCells: n })}
+                  className={`flex-1 py-1 rounded-lg text-[11px] font-mono border transition ${
+                    (paper.scrollLineCells ?? 5) === n
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Writing Direction & Progression Order */}
+      <div className="space-y-2.5">
+        <span className="block text-xs font-semibold text-stone-500 uppercase tracking-wider">
           書寫排版方向
         </span>
         <div className="grid grid-cols-2 gap-2">
@@ -297,7 +382,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
                 : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
             }`}
           >
-            <MoveVertical className="w-3.5 h-3.5" /> 直排（右至左）
+            <MoveVertical className="w-3.5 h-3.5" /> 直排書寫
           </button>
           <button
             type="button"
@@ -308,9 +393,62 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
                 : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
             }`}
           >
-            <MoveHorizontal className="w-3.5 h-3.5" /> 橫排（左至右）
+            <MoveHorizontal className="w-3.5 h-3.5" /> 橫排書寫
           </button>
         </div>
+
+        {/* Sub-direction: Horizontal LTR/RTL or Vertical RTL/LTR */}
+        {paper.direction === 'horizontal' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onChange({ ...paper, horizontalOrder: 'ltr' })}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-medium border transition ${
+                (paper.horizontalOrder ?? 'ltr') === 'ltr'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              橫書往右 →（預設）
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ ...paper, horizontalOrder: 'rtl' })}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-medium border transition ${
+                paper.horizontalOrder === 'rtl'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              ← 橫書往左（古體）
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onChange({ ...paper, verticalOrder: 'rtl' })}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-medium border transition ${
+                (paper.verticalOrder ?? 'rtl') === 'rtl'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              ← 直排往左（傳統）
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ ...paper, verticalOrder: 'ltr' })}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-medium border transition ${
+                paper.verticalOrder === 'ltr'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              直排往右 →（捲軸）
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Grid Size & Opacity */}

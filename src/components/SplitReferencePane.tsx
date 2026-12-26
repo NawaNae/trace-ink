@@ -95,6 +95,7 @@ export const SplitReferencePane: React.FC<SplitReferencePaneProps> = ({
           }`}
         >
           <div
+            dir={!verticalPreview && paper.horizontalOrder === 'rtl' ? 'rtl' : 'ltr'}
             className={`text-stone-800 leading-relaxed tracking-wider whitespace-pre-wrap ${
               verticalPreview ? 'vertical-rl h-full py-1' : 'w-full'
             }`}

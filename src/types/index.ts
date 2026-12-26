@@ -68,6 +68,9 @@ export type GridType =
   | 'square';
 
 export type WritingDirection = 'horizontal' | 'vertical';
+export type HorizontalOrder = 'ltr' | 'rtl';
+export type VerticalOrder = 'rtl' | 'ltr';
+export type LayoutMode = 'paged' | 'scroll';
 
 export interface PaperSettings {
   material: PaperMaterial;
@@ -77,6 +80,14 @@ export interface PaperSettings {
   gridColor: string;
   gridOpacity: number;
   direction: WritingDirection;
+  /** Horizontal progression: 'ltr' (default, left-to-right) or 'rtl' (classical right-to-left) */
+  horizontalOrder?: HorizontalOrder;
+  /** Vertical column progression: 'rtl' (traditional right-to-left) or 'ltr' (left-to-right) */
+  verticalOrder?: VerticalOrder;
+  /** 'paged' (classic pages) or 'scroll' (continuous infinite scroll) */
+  layoutMode?: LayoutMode;
+  /** Number of characters per row/column in continuous scroll mode (default: 5) */
+  scrollLineCells?: number;
   /** Custom background color when material === 'custom' */
   customBgColor?: string;
   /** Whether a custom background image is stored in IndexedDB */
