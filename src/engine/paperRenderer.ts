@@ -103,14 +103,15 @@ export function renderPaperBackground(
   height: number,
   material: PaperMaterial
 ): void {
+  const meta = PAPER_MATERIALS.find((m) => m.id === material) ?? PAPER_MATERIALS[0];
+  // Always paint solid base color first so mobile/tablet GPUs never leave a transparent frame
+  ctx.fillStyle = meta.baseColor;
+  ctx.fillRect(0, 0, width, height);
+
   const tile = getPaperTextureTile(material);
   const pattern = ctx.createPattern(tile, 'repeat');
   if (pattern) {
     ctx.fillStyle = pattern;
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    const meta = PAPER_MATERIALS.find((m) => m.id === material) ?? PAPER_MATERIALS[0];
-    ctx.fillStyle = meta.baseColor;
     ctx.fillRect(0, 0, width, height);
   }
 }

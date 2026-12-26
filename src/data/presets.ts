@@ -272,11 +272,13 @@ export function isPaperDark(material: PaperMaterial): boolean {
 
 /** Returns relative luminance (0..1) of a #RRGGBB hex color */
 export function getHexLuminance(hex: string): number {
+  if (typeof hex !== 'string') return 0.5;
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return 0.5;
   const r = parseInt(clean.slice(0, 2), 16) / 255;
   const g = parseInt(clean.slice(2, 4), 16) / 255;
   const b = parseInt(clean.slice(4, 6), 16) / 255;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return 0.5;
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 

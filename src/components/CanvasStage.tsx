@@ -124,15 +124,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     viewportRef.current = viewport;
   }, [viewport]);
 
-  // Observe container resize
+  // Observe container resize + tablet/mobile initial layout settle & orientation changes
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
+      const w = Math.floor(rect.width);
+      const h = Math.floor(rect.height);
+      if (w <= 0 || h <= 0) return;
       setSize((prev) =>
         prev.width === w && prev.height === h ? prev : { width: w, height: h }
       );
@@ -140,9 +141,26 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
 
     update();
+    // Re-measure after first paint frames (fixes iPad/Android tablet initial 0x0 or dvh settle)
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      update();
+      raf2 = requestAnimationFrame(update);
+    });
+    const timer = window.setTimeout(update, 180);
+
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
   }, [onSizeChange]);
 
   // Render Background Layer (Paper + Grid + Trace for current page)
@@ -217,7 +235,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         canvas.height = targetH;
       }
 
-      const ctx = canvas.getContext('2d', { desynchronized: true });
+      const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
       const list =
@@ -262,6 +280,23 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       redrawInkLayer();
     }
   }, [size.width, size.height, strokes, redrawInkLayer]);
+
+  // Repaint canvases when returning from background / bfcache on tablets (iPadOS / Android)
+  useEffect(() => {
+    const repaintAll = () => {
+      if (document.visibilityState === 'hidden') return;
+      requestAnimationFrame(() => {
+        redrawBackground();
+        redrawInkLayer();
+      });
+    };
+    window.addEventListener('pageshow', repaintAll);
+    document.addEventListener('visibilitychange', repaintAll);
+    return () => {
+      window.removeEventListener('pageshow', repaintAll);
+      document.removeEventListener('visibilitychange', repaintAll);
+    };
+  }, [redrawBackground, redrawInkLayer]);
 
   // Draw lasso overlay
   const drawLassoOverlay = useCallback((pts: Array<{ x: number; y: number }>) => {
@@ -566,7 +601,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const drawer = new StrokeDrawer(activeBrush.current, seed);
     activeDrawer.current = drawer;
 
-    const ctx = canvas.getContext('2d', { desynchronized: true });
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
@@ -663,7 +698,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     if (!activeDrawer.current) return;
-    const ctx = canvas.getContext('2d', { desynchronized: true });
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
