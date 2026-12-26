@@ -1,14 +1,25 @@
-import React from 'react';
-import { Hand, PenTool, Sparkles } from 'lucide-react';
-import { BRUSH_PRESETS, INK_COLORS } from '../data/presets';
-import type { BrushSettings, BrushType } from '../types';
+import React, { useState } from 'react';
+import { Eraser, PenTool, Sparkles } from 'lucide-react';
+import {
+  BRUSH_PRESETS,
+  DARK_INK_COLORS,
+  LIGHT_INK_COLORS,
+} from '../data/presets';
+import type { BrushSettings, BrushType, EraserMode } from '../types';
 
 interface BrushDrawerProps {
   brush: BrushSettings;
+  isDarkPaper: boolean;
   onChange: (next: BrushSettings) => void;
 }
 
-export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => {
+export const BrushDrawer: React.FC<BrushDrawerProps> = ({
+  brush,
+  isDarkPaper,
+  onChange,
+}) => {
+  const [showOtherTone, setShowOtherTone] = useState(false);
+
   const activeMeta =
     BRUSH_PRESETS.find((b) => b.type === brush.type) ?? BRUSH_PRESETS[0];
 
@@ -25,20 +36,30 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
     });
   };
 
+  // High-contrast opposite palette first: dark paper -> light inks, light paper -> dark inks
+  const primaryInks = isDarkPaper ? LIGHT_INK_COLORS : DARK_INK_COLORS;
+  const secondaryInks = isDarkPaper ? DARK_INK_COLORS : LIGHT_INK_COLORS;
+
+  const eraserModes: { id: EraserMode; label: string; desc: string }[] = [
+    { id: 'stroke', label: '筆畫刪除', desc: '碰到整筆即刪除（預設）' },
+    { id: 'lasso', label: '圈選刪除', desc: '畫圈包圍多筆一次刪除' },
+    { id: 'pixel', label: '局部擦除', desc: '像傳統橡皮擦局部擦掉' },
+  ];
+
   return (
     <div className="space-y-5">
       {/* Brush Mode Grid */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5">
-            <PenTool className="w-3.5 h-3.5" /> 筆刷與材質
+            <PenTool className="w-3.5 h-3.5" /> 筆刷與材質 ({BRUSH_PRESETS.length})
           </span>
           <span className="text-[11px] text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-full">
             {activeMeta.label}
           </span>
         </div>
 
-        <div className="grid grid-cols-4 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-4 gap-1.5">
           {BRUSH_PRESETS.map((preset) => {
             const active = brush.type === preset.type;
             return (
@@ -46,7 +67,7 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
                 key={preset.type}
                 type="button"
                 onClick={() => selectBrushType(preset.type)}
-                className={`px-2 py-2.5 rounded-xl text-xs font-medium border transition-all text-center ${
+                className={`px-1.5 py-2 rounded-xl text-xs font-medium border transition-all text-center ${
                   active
                     ? 'bg-stone-900 text-amber-50 border-stone-900 shadow-sm scale-[1.01]'
                     : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400 hover:bg-stone-50'
@@ -62,14 +83,59 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
         </p>
       </div>
 
-      {/* Ink Colors */}
-      {brush.type !== 'eraser' && (
-        <div>
-          <span className="block text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">
-            墨色與筆色
+      {/* Eraser Mode Selector (when Eraser is selected) */}
+      {brush.type === 'eraser' && (
+        <div className="space-y-2">
+          <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5">
+            <Eraser className="w-3.5 h-3.5" /> 橡皮擦模式
           </span>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {INK_COLORS.map((c) => {
+          <div className="grid grid-cols-3 gap-1.5">
+            {eraserModes.map((m) => {
+              const active = (brush.eraserMode || 'stroke') === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onChange({ ...brush, eraserMode: m.id })}
+                  className={`p-2 rounded-xl border text-center transition ${
+                    active
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{m.label}</div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-stone-500">
+            {eraserModes.find((m) => m.id === (brush.eraserMode || 'stroke'))?.desc}
+          </p>
+        </div>
+      )}
+
+      {/* Ink Colors (Opposite-contrast palette recommended first) */}
+      {brush.type !== 'eraser' && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
+              {isDarkPaper ? '暗紙推薦淺墨' : '亮紙推薦深墨（多款黑墨）'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowOtherTone((v) => !v)}
+              className="text-[11px] text-amber-700 hover:text-amber-800 font-medium"
+            >
+              {showOtherTone
+                ? '隱藏另一色系'
+                : isDarkPaper
+                  ? '顯示深色墨'
+                  : '顯示淺色墨'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {primaryInks.map((c) => {
               const selected = brush.color.toLowerCase() === c.hex.toLowerCase();
               return (
                 <button
@@ -100,6 +166,34 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
               />
             </label>
           </div>
+
+          {showOtherTone && (
+            <div className="pt-2 border-t border-stone-200/80">
+              <span className="block text-[11px] text-stone-400 mb-1.5">
+                {isDarkPaper ? '深色墨系' : '淺色墨系'}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {secondaryInks.map((c) => {
+                  const selected =
+                    brush.color.toLowerCase() === c.hex.toLowerCase();
+                  return (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      onClick={() => onChange({ ...brush, color: c.hex })}
+                      title={c.name}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                        selected
+                          ? 'border-amber-600 scale-110 ring-2 ring-amber-400/50'
+                          : 'border-stone-300 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -107,7 +201,9 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
       <div className="space-y-3.5 bg-stone-50 rounded-2xl p-3.5 border border-stone-200/70">
         <div>
           <div className="flex justify-between text-xs mb-1">
-            <span className="text-stone-600 font-medium">筆尖粗細</span>
+            <span className="text-stone-600 font-medium">
+              {brush.type === 'eraser' ? '橡皮擦感應範圍' : '筆尖粗細'}
+            </span>
             <span className="font-mono text-stone-500">{brush.size.toFixed(1)} px</span>
           </div>
           <input
@@ -121,28 +217,28 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
           />
         </div>
 
-        <div>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-stone-600 font-medium">壓感強度 (提按靈敏度)</span>
-            <span className="font-mono text-stone-500">
-              {Math.round(brush.pressureStrength * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={2}
-            step={0.05}
-            value={brush.pressureStrength}
-            onChange={(e) =>
-              onChange({ ...brush, pressureStrength: Number(e.target.value) })
-            }
-            className="w-full accent-stone-900"
-          />
-        </div>
-
         {brush.type !== 'eraser' && (
           <>
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-stone-600 font-medium">壓感強度 (提按靈敏度)</span>
+                <span className="font-mono text-stone-500">
+                  {Math.round(brush.pressureStrength * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.05}
+                value={brush.pressureStrength}
+                onChange={(e) =>
+                  onChange({ ...brush, pressureStrength: Number(e.target.value) })
+                }
+                className="w-full accent-stone-900"
+              />
+            </div>
+
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-stone-600 font-medium">筆毫軟硬度 (軟筆 ↔ 硬筆)</span>
@@ -189,29 +285,6 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({ brush, onChange }) => 
           </>
         )}
       </div>
-
-      {/* Stylus Palm Rejection */}
-      <label className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 border border-amber-200/70 cursor-pointer">
-        <div className="flex items-center gap-2.5">
-          <Hand className="w-4 h-4 text-amber-800 shrink-0" />
-          <div>
-            <div className="text-xs font-semibold text-stone-800">
-              手寫筆防誤觸模式 (僅感應筆尖)
-            </div>
-            <div className="text-[11px] text-stone-500">
-              開啟後將忽略手指觸控，適合 Apple Pencil / S-Pen 靠掌書寫
-            </div>
-          </div>
-        </div>
-        <input
-          type="checkbox"
-          checked={brush.palmRejection}
-          onChange={(e) =>
-            onChange({ ...brush, palmRejection: e.target.checked })
-          }
-          className="w-4 h-4 accent-stone-900 rounded"
-        />
-      </label>
     </div>
   );
 };

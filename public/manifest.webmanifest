@@ -1,0 +1,30 @@
+{
+  "name": "墨跡臨摹 Trace Ink — 數位書法與硬筆練字",
+  "short_name": "墨跡臨摹",
+  "description": "支援手寫筆壓感、毛筆飛白、多字體臨摹與經典詩詞字帖的數位練字本",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1c1917",
+  "theme_color": "#1c1917",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

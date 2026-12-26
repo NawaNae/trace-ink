@@ -1,12 +1,12 @@
 import React from 'react';
-import { Grid3X3, Layers, MoveHorizontal, MoveVertical } from 'lucide-react';
+import { Grid3X3, Moon, MoveHorizontal, MoveVertical, Sun } from 'lucide-react';
 import { GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
 import type { PaperMaterial, PaperSettings } from '../types';
 
 interface PaperDrawerProps {
   paper: PaperSettings;
   onChange: (next: PaperSettings) => void;
-  onPaperThemeHint?: (isDark: boolean) => void;
+  onPaperThemeHint?: (isDark: boolean, material: PaperMaterial) => void;
 }
 
 export const PaperDrawer: React.FC<PaperDrawerProps> = ({
@@ -22,18 +22,21 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
       material,
       gridColor: meta.defaultGridColor,
     });
-    onPaperThemeHint?.(Boolean(meta.isDark));
+    onPaperThemeHint?.(meta.isDark, material);
   };
+
+  const lightPapers = PAPER_MATERIALS.filter((m) => !m.isDark);
+  const darkPapers = PAPER_MATERIALS.filter((m) => m.isDark);
 
   return (
     <div className="space-y-5">
-      {/* Paper Materials */}
+      {/* Light Paper Materials */}
       <div>
-        <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2.5">
-          <Layers className="w-3.5 h-3.5" /> 紙張材質
+        <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+          <Sun className="w-3.5 h-3.5 text-amber-600" /> 亮色紙張（配深色墨）
         </span>
         <div className="grid grid-cols-3 gap-2">
-          {PAPER_MATERIALS.map((mat) => {
+          {lightPapers.map((mat) => {
             const active = paper.material === mat.id;
             return (
               <button
@@ -42,7 +45,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
                 onClick={() => selectMaterial(mat.id)}
                 className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-all ${
                   active
-                    ? 'border-stone-900 ring-2 ring-stone-900/15 bg-stone-50'
+                    ? 'border-stone-900 ring-2 ring-amber-500/30 bg-amber-50/50'
                     : 'border-stone-200 hover:border-stone-400 bg-white'
                 }`}
               >
@@ -50,7 +53,39 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
                   className="w-full h-7 rounded-lg border border-black/10 shadow-inner"
                   style={{ backgroundColor: mat.baseColor }}
                 />
-                <span className="text-[11px] font-medium text-stone-700">
+                <span className="text-[11px] font-medium text-stone-700 truncate w-full text-center">
+                  {mat.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Dark Paper Materials */}
+      <div>
+        <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+          <Moon className="w-3.5 h-3.5 text-indigo-500" /> 暗色紙張（配淺色 / 金墨）
+        </span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {darkPapers.map((mat) => {
+            const active = paper.material === mat.id;
+            return (
+              <button
+                key={mat.id}
+                type="button"
+                onClick={() => selectMaterial(mat.id)}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-all ${
+                  active
+                    ? 'border-amber-600 ring-2 ring-amber-500/30 bg-amber-50/50'
+                    : 'border-stone-200 hover:border-stone-400 bg-white'
+                }`}
+              >
+                <span
+                  className="w-full h-7 rounded-lg border border-white/15 shadow-inner"
+                  style={{ backgroundColor: mat.baseColor }}
+                />
+                <span className="text-[11px] font-medium text-stone-700 truncate w-full text-center">
                   {mat.label}
                 </span>
               </button>
@@ -61,7 +96,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
 
       {/* Grid Types */}
       <div>
-        <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2.5">
+        <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
           <Grid3X3 className="w-3.5 h-3.5" /> 格線樣式
         </span>
         <div className="grid grid-cols-3 gap-2">
@@ -161,7 +196,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-stone-600 font-medium">格線顏色</span>
               <div className="flex items-center gap-2">
-                {['#c2594a', '#94a3b8', '#4b5563', '#2e7d32', '#a6894b'].map((c) => (
+                {['#c2594a', '#94a3b8', '#4b5563', '#2e7d32', '#a6894b', '#60a5fa'].map((c) => (
                   <button
                     key={c}
                     type="button"

@@ -18,7 +18,6 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
   ctx.fillStyle = meta.baseColor;
   ctx.fillRect(0, 0, size, size);
 
-  // Deterministic pseudo-random for consistent paper grain
   let seed = material.split('').reduce((acc, c) => acc + c.charCodeAt(0) * 31, 42);
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -26,13 +25,11 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
   };
 
   if (material === 'white') {
-    // Subtle paper grain
     for (let i = 0; i < 600; i++) {
       ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.012)' : 'rgba(120,113,108,0.014)';
       ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
     }
   } else if (material === 'xuan' || material === 'goldXuan') {
-    // Organic rice paper speckles & delicate fibers
     for (let i = 0; i < 1600; i++) {
       ctx.fillStyle =
         rand() > 0.45 ? 'rgba(138, 114, 78, 0.035)' : 'rgba(255, 255, 255, 0.14)';
@@ -51,7 +48,6 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
       ctx.stroke();
     }
     if (material === 'goldXuan') {
-      // Gold leaf flecks (灑金宣紙)
       for (let g = 0; g < 22; g++) {
         const gx = rand() * size;
         const gy = rand() * size;
@@ -67,7 +63,6 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
       }
     }
   } else if (material === 'kraft') {
-    // Rich fibrous kraft paper
     for (let i = 0; i < 2400; i++) {
       ctx.fillStyle =
         rand() > 0.5 ? 'rgba(92, 62, 34, 0.05)' : 'rgba(255, 240, 215, 0.06)';
@@ -78,11 +73,23 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
       ctx.fillStyle = 'rgba(120, 108, 90, 0.024)';
       ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
     }
-  } else if (material === 'darkSlate') {
+  } else if (material === 'darkSlate' || material === 'obsidian') {
     for (let i = 0; i < 1200; i++) {
       ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(255, 255, 255, 0.025)' : 'rgba(0, 0, 0, 0.12)';
+        rand() > 0.5 ? 'rgba(255, 255, 255, 0.024)' : 'rgba(0, 0, 0, 0.14)';
       ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+  } else if (material === 'midnightIndigo') {
+    for (let i = 0; i < 1200; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(147, 197, 253, 0.03)' : 'rgba(0, 0, 0, 0.12)';
+      ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+    }
+  } else if (material === 'chalkboard') {
+    for (let i = 0; i < 2200; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.08)';
+      ctx.fillRect(rand() * size, rand() * size, 2, 1.5);
     }
   }
 
@@ -118,7 +125,7 @@ interface GridLayout {
   gapX: number;
 }
 
-function computeCellGridLayout(
+export function computeCellGridLayout(
   width: number,
   height: number,
   paper: PaperSettings
@@ -142,6 +149,53 @@ function computeCellGridLayout(
   const padY = Math.floor((height - totalH) / 2);
 
   return { padX, padY, cellSize, cols, rows, gapY, gapX };
+}
+
+/**
+ * Computes how many pages the trace text spans given the current canvas dimensions and paper settings.
+ */
+export function computeTotalTracePages(
+  width: number,
+  height: number,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  displayText: string
+): number {
+  if (trace.mode !== 'overlay' || !displayText.trim() || width <= 0 || height <= 0) {
+    return 1;
+  }
+
+  const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
+  if (gridMeta?.isCellGrid) {
+    const { cols, rows } = computeCellGridLayout(width, height, paper);
+    const chars = Array.from(displayText.replace(/\r/g, '')).filter(
+      (ch) => ch !== '\n' && ch !== ' '
+    );
+    const perPage = Math.max(1, cols * rows);
+    return Math.max(1, Math.ceil(chars.length / perPage));
+  }
+
+  // Non-cell grid estimation
+  const isLined = paper.gridType === 'lined' || paper.gridType === 'slanted';
+  const lineHeight = isLined
+    ? Math.max(32, Math.round(paper.gridSize * (paper.gridType === 'slanted' ? 0.72 : 0.65)))
+    : Math.max(44, Math.round(paper.gridSize * 0.92));
+  const fontSize = Math.round(lineHeight * trace.fontScale * (isLined ? 0.84 : 0.78));
+  const chars = Array.from(displayText.replace(/\r/g, ''));
+
+  if (paper.direction === 'vertical' && !isLined) {
+    const colWidth = Math.round(lineHeight * 1.05);
+    const colsPerPage = Math.max(1, Math.floor((width - 72) / colWidth));
+    const rowsPerCol = Math.max(1, Math.floor((height - 72) / (fontSize * 1.18)));
+    return Math.max(1, Math.ceil(chars.length / Math.max(1, colsPerPage * rowsPerCol)));
+  }
+
+  const startX = paper.gridType === 'lined' ? 68 : 32;
+  const maxX = width - 28;
+  const stepX = fontSize * 1.12;
+  const charsPerLine = Math.max(1, Math.floor((maxX - startX) / stepX));
+  const linesPerPage = Math.max(1, Math.floor((height - 56) / lineHeight));
+  return Math.max(1, Math.ceil(chars.length / Math.max(1, charsPerLine * linesPerPage)));
 }
 
 export function renderGridLayer(
@@ -170,12 +224,10 @@ export function renderGridLayer(
         const x = padX + c * (cellSize + gapX);
         const y = padY + r * (cellSize + gapY);
 
-        // Outer cell border
         ctx.setLineDash([]);
         ctx.lineWidth = paper.gridType === 'manuscript' ? 1.15 : 1.0;
         ctx.strokeRect(x + 0.5, y + 0.5, cellSize, cellSize);
 
-        // Inner guides
         ctx.lineWidth = 0.75;
         ctx.setLineDash([4, 4]);
 
@@ -224,7 +276,6 @@ export function renderGridLayer(
       }
     }
 
-    // Outer double frame for classic calligraphy / manuscript feel
     ctx.setLineDash([]);
     ctx.lineWidth = 1.6;
     const totalW = cols * cellSize + (cols - 1) * gapX;
@@ -241,14 +292,12 @@ export function renderGridLayer(
       ctx.lineTo(width - 16, y + 0.5);
       ctx.stroke();
     }
-    // Vertical left margin line
     ctx.globalAlpha = paper.gridOpacity * 0.85;
     ctx.beginPath();
     ctx.moveTo(56, 0);
     ctx.lineTo(56, height);
     ctx.stroke();
   } else if (paper.gridType === 'slanted') {
-    // Horizontal baseline + 55-degree slanted guide lines (notebook / italic calligraphy)
     const lineHeight = Math.max(36, Math.round(paper.gridSize * 0.72));
     const marginTop = 28;
     ctx.lineWidth = 1;
@@ -259,7 +308,6 @@ export function renderGridLayer(
       ctx.lineTo(width - 16, y + 0.5);
       ctx.stroke();
     }
-    // Slanted diagonals at ~58 degrees
     ctx.lineWidth = 0.7;
     ctx.globalAlpha = paper.gridOpacity * 0.55;
     ctx.setLineDash([3, 4]);
@@ -298,7 +346,8 @@ export function renderTraceTextLayer(
   height: number,
   paper: PaperSettings,
   trace: TraceSettings,
-  displayText: string
+  displayText: string,
+  pageIndex = 0
 ): void {
   if (trace.mode !== 'overlay' || !displayText.trim()) return;
 
@@ -311,7 +360,6 @@ export function renderTraceTextLayer(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  // Strip newlines for continuous cell-grid tracing, keep paragraphs for freeform
   if (gridMeta?.isCellGrid) {
     const { padX, padY, cellSize, cols, rows, gapX, gapY } = computeCellGridLayout(
       width,
@@ -325,14 +373,14 @@ export function renderTraceTextLayer(
       (ch) => ch !== '\n' && ch !== ' '
     );
 
-    const maxCells = cols * rows;
-    const count = Math.min(chars.length, maxCells);
+    const maxCells = Math.max(1, cols * rows);
+    const startIdx = Math.max(0, pageIndex) * maxCells;
+    const pageChars = chars.slice(startIdx, startIdx + maxCells);
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < pageChars.length; i++) {
       let col: number;
       let row: number;
       if (paper.direction === 'vertical') {
-        // Traditional Chinese vertical right-to-left columns
         const colFromRight = Math.floor(i / rows);
         col = cols - 1 - colFromRight;
         row = i % rows;
@@ -343,10 +391,9 @@ export function renderTraceTextLayer(
 
       const cx = padX + col * (cellSize + gapX) + cellSize / 2;
       const cy = padY + row * (cellSize + gapY) + cellSize / 2;
-      ctx.fillText(chars[i], cx, cy + fontSize * 0.04);
+      ctx.fillText(pageChars[i], cx, cy + fontSize * 0.04);
     }
   } else {
-    // Non-cell paper (blank, lined, slanted, square): flowing semi-transparent text
     const isLined = paper.gridType === 'lined' || paper.gridType === 'slanted';
     const lineHeight = isLined
       ? Math.max(32, Math.round(paper.gridSize * (paper.gridType === 'slanted' ? 0.72 : 0.65)))
@@ -361,11 +408,16 @@ export function renderTraceTextLayer(
       const colWidth = Math.round(lineHeight * 1.05);
       const padX = 36;
       const padY = 36;
+      const colsPerPage = Math.max(1, Math.floor((width - padX * 2) / colWidth));
+      const rowsPerCol = Math.max(1, Math.floor((height - padY * 2) / (fontSize * 1.18)));
+      const startIdx = Math.max(0, pageIndex) * colsPerPage * rowsPerCol;
+      const pageChars = chars.slice(startIdx);
+
       let col = 0;
       let y = padY + fontSize / 2;
       const startX = width - padX - colWidth / 2;
 
-      for (const ch of chars) {
+      for (const ch of pageChars) {
         if (ch === '\n') {
           col++;
           y = padY + fontSize / 2;
@@ -384,10 +436,15 @@ export function renderTraceTextLayer(
       const startX = paper.gridType === 'lined' ? 68 : 32;
       const maxX = width - 28;
       const stepX = fontSize * 1.12;
+      const charsPerLine = Math.max(1, Math.floor((maxX - startX) / stepX));
+      const linesPerPage = Math.max(1, Math.floor((height - 56) / lineHeight));
+      const startIdx = Math.max(0, pageIndex) * charsPerLine * linesPerPage;
+      const pageChars = chars.slice(startIdx);
+
       let x = startX + fontSize * 0.5;
       let y = isLined ? 28 + lineHeight * 0.56 : 36 + fontSize * 0.5;
 
-      for (const ch of chars) {
+      for (const ch of pageChars) {
         if (ch === '\n') {
           x = startX + fontSize * 0.5;
           y += lineHeight;
@@ -417,16 +474,17 @@ export function renderPaperComposite(
   paper: PaperSettings,
   trace: TraceSettings,
   displayText: string,
-  options?: { includeGrid?: boolean; includeTrace?: boolean }
+  options?: { includeGrid?: boolean; includeTrace?: boolean; pageIndex?: number }
 ): void {
   const includeGrid = options?.includeGrid ?? true;
   const includeTrace = options?.includeTrace ?? true;
+  const pageIndex = options?.pageIndex ?? 0;
 
   renderPaperBackground(ctx, width, height, paper.material);
 
   if (trace.showUnderGrid) {
     if (includeTrace) {
-      renderTraceTextLayer(ctx, width, height, paper, trace, displayText);
+      renderTraceTextLayer(ctx, width, height, paper, trace, displayText, pageIndex);
     }
     if (includeGrid) {
       renderGridLayer(ctx, width, height, paper);
@@ -436,7 +494,7 @@ export function renderPaperComposite(
       renderGridLayer(ctx, width, height, paper);
     }
     if (includeTrace) {
-      renderTraceTextLayer(ctx, width, height, paper, trace, displayText);
+      renderTraceTextLayer(ctx, width, height, paper, trace, displayText, pageIndex);
     }
   }
 }

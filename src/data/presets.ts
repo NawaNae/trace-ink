@@ -1,4 +1,5 @@
 import type {
+  AppPreferences,
   BrushSettings,
   BrushType,
   GridType,
@@ -25,9 +26,19 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     shortLabel: '毛筆',
     description: '高壓感、提按變化大、高速飛白與慢速暈墨',
     defaultSize: 22,
-    defaultPressure: 1.45,
-    defaultHardness: 0.15,
+    defaultPressure: 1.35,
+    defaultHardness: 0.18,
     defaultOpacity: 0.96,
+  },
+  {
+    type: 'jianhao',
+    label: '兼毫毛筆',
+    shortLabel: '兼毫',
+    description: '剛柔並濟、回鋒彈性佳，適合楷書與行書臨摹',
+    defaultSize: 16,
+    defaultPressure: 1.15,
+    defaultHardness: 0.42,
+    defaultOpacity: 0.97,
   },
   {
     type: 'fountain',
@@ -35,9 +46,19 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     shortLabel: '鋼筆',
     description: '斜角筆尖粗細對比、支援筆傾角感應與墨色濃淡',
     defaultSize: 6.5,
-    defaultPressure: 0.9,
+    defaultPressure: 0.85,
     defaultHardness: 0.72,
     defaultOpacity: 0.94,
+  },
+  {
+    type: 'flatPen',
+    label: '美術平頭筆',
+    shortLabel: '平頭筆',
+    description: '寬扁斜尖、強烈粗細反差，適合藝術字與英文花體',
+    defaultSize: 12,
+    defaultPressure: 0.6,
+    defaultHardness: 0.82,
+    defaultOpacity: 0.96,
   },
   {
     type: 'brushPen',
@@ -45,8 +66,8 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     shortLabel: '秀麗筆',
     description: '彈性軟頭、收鋒俐落，適合硬筆書法與手寫字',
     defaultSize: 10,
-    defaultPressure: 1.2,
-    defaultHardness: 0.35,
+    defaultPressure: 1.15,
+    defaultHardness: 0.36,
     defaultOpacity: 0.98,
   },
   {
@@ -55,9 +76,19 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     shortLabel: '簽字筆',
     description: '線條均勻流暢、輕微壓感，日常練字首選',
     defaultSize: 3.8,
-    defaultPressure: 0.45,
+    defaultPressure: 0.4,
     defaultHardness: 0.9,
     defaultOpacity: 1.0,
+  },
+  {
+    type: 'ballpoint',
+    label: '油性原子筆',
+    shortLabel: '原子筆',
+    description: '極細流暢筆觸、帶些微油墨濃淡，適合筆記速寫',
+    defaultSize: 2.8,
+    defaultPressure: 0.55,
+    defaultHardness: 0.88,
+    defaultOpacity: 0.9,
   },
   {
     type: 'pencil',
@@ -70,20 +101,40 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     defaultOpacity: 0.82,
   },
   {
+    type: 'chalk',
+    label: '粉筆 / 炭條',
+    shortLabel: '粉筆',
+    description: '粗獷粉質顆粒紋理，特別適合黑板與暗色紙書寫',
+    defaultSize: 14,
+    defaultPressure: 0.9,
+    defaultHardness: 0.5,
+    defaultOpacity: 0.88,
+  },
+  {
+    type: 'marker',
+    label: '斜頭麥克筆',
+    shortLabel: '麥克筆',
+    description: '半透明俐落方頭筆觸，適合重點標註與現代字體',
+    defaultSize: 18,
+    defaultPressure: 0.3,
+    defaultHardness: 0.92,
+    defaultOpacity: 0.68,
+  },
+  {
     type: 'watercolor',
     label: '水彩暈染筆',
     shortLabel: '水彩筆',
     description: '半透明疊色、柔和水漬邊緣，適合彩墨創作',
     defaultSize: 26,
-    defaultPressure: 1.15,
-    defaultHardness: 0.1,
+    defaultPressure: 1.1,
+    defaultHardness: 0.12,
     defaultOpacity: 0.42,
   },
   {
     type: 'eraser',
     label: '橡皮擦',
     shortLabel: '橡皮擦',
-    description: '僅擦除筆跡，不影響紙面、格線與臨摹字',
+    description: '預設為筆畫刪除，亦可切換圈選刪除或局部擦除',
     defaultSize: 24,
     defaultPressure: 0.4,
     defaultHardness: 0.8,
@@ -94,25 +145,51 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
 export interface InkColorPreset {
   name: string;
   hex: string;
+  /** 'dark' inks are high-contrast on light paper; 'light' inks are high-contrast on dark paper */
+  tone: 'dark' | 'light';
 }
 
+/** Dark inks designed for light paper (with multiple rich black / ink shades) */
+export const DARK_INK_COLORS: InkColorPreset[] = [
+  { name: '純粹極黑', hex: '#09090b', tone: 'dark' },
+  { name: '松煙濃墨', hex: '#1c1917', tone: 'dark' },
+  { name: '焦墨炭黑', hex: '#27272a', tone: 'dark' },
+  { name: '玄鐵冷黑', hex: '#111827', tone: 'dark' },
+  { name: '古茶暖黑', hex: '#292524', tone: 'dark' },
+  { name: '青灰淡墨', hex: '#44403c', tone: 'dark' },
+  { name: '藍黑墨水', hex: '#0f172a', tone: 'dark' },
+  { name: '靛青鋼筆', hex: '#1e3a5f', tone: 'dark' },
+  { name: '朱砂印泥', hex: '#b91c1c', tone: 'dark' },
+  { name: '松花墨綠', hex: '#1b4332', tone: 'dark' },
+  { name: '赭石古銅', hex: '#7c2d12', tone: 'dark' },
+];
+
+/** Light inks designed for dark paper */
+export const LIGHT_INK_COLORS: InkColorPreset[] = [
+  { name: '純白粉筆', hex: '#ffffff', tone: 'light' },
+  { name: '月白宣墨', hex: '#f5f5f4', tone: 'light' },
+  { name: '銀灰冷墨', hex: '#d4d4d8', tone: 'light' },
+  { name: '泥金御墨', hex: '#d4a940', tone: 'light' },
+  { name: '暖金秋韻', hex: '#f5c76b', tone: 'light' },
+  { name: '米杏象牙', hex: '#fef3c7', tone: 'light' },
+  { name: '珊瑚朱紅', hex: '#f87171', tone: 'light' },
+  { name: '天青淡藍', hex: '#7dd3fc', tone: 'light' },
+  { name: '竹青淺綠', hex: '#86efac', tone: 'light' },
+  { name: '藕荷淡紫', hex: '#d8b4fe', tone: 'light' },
+];
+
 export const INK_COLORS: InkColorPreset[] = [
-  { name: '松煙濃墨', hex: '#1c1917' },
-  { name: '青灰淡墨', hex: '#44403c' },
-  { name: '朱砂印泥', hex: '#b91c1c' },
-  { name: '靛青鋼筆', hex: '#1e3a5f' },
-  { name: '松花墨綠', hex: '#1b4332' },
-  { name: '赭石古銅', hex: '#7c2d12' },
-  { name: '泥金御墨', hex: '#c89b3c' },
-  { name: '月白粉筆', hex: '#f5f5f4' },
+  ...DARK_INK_COLORS,
+  ...LIGHT_INK_COLORS,
 ];
 
 export const TRACE_COLORS: InkColorPreset[] = [
-  { name: '淡墨灰', hex: '#78716c' },
-  { name: '描紅朱', hex: '#dc2626' },
-  { name: '靛藍帖', hex: '#2563eb' },
-  { name: '茶褐古', hex: '#92400e' },
-  { name: '月白字', hex: '#e7e5e4' },
+  { name: '淡墨灰', hex: '#78716c', tone: 'dark' },
+  { name: '描紅朱', hex: '#dc2626', tone: 'dark' },
+  { name: '靛藍帖', hex: '#2563eb', tone: 'dark' },
+  { name: '茶褐古', hex: '#92400e', tone: 'dark' },
+  { name: '月白字', hex: '#e7e5e4', tone: 'light' },
+  { name: '淡金字', hex: '#d4b46a', tone: 'light' },
 ];
 
 export interface PaperMaterialMeta {
@@ -120,7 +197,7 @@ export interface PaperMaterialMeta {
   label: string;
   baseColor: string;
   defaultGridColor: string;
-  isDark?: boolean;
+  isDark: boolean;
 }
 
 export const PAPER_MATERIALS: PaperMaterialMeta[] = [
@@ -129,30 +206,35 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     label: '溫潤宣紙',
     baseColor: '#f6f1e5',
     defaultGridColor: '#c2594a',
+    isDark: false,
   },
   {
     id: 'goldXuan',
     label: '灑金宣紙',
     baseColor: '#f5ecd7',
     defaultGridColor: '#b84a39',
+    isDark: false,
   },
   {
     id: 'white',
     label: '素雅白紙',
     baseColor: '#ffffff',
     defaultGridColor: '#94a3b8',
+    isDark: false,
   },
   {
     id: 'ivory',
     label: '象牙筆記紙',
     baseColor: '#fbf8f1',
     defaultGridColor: '#78909c',
+    isDark: false,
   },
   {
     id: 'kraft',
     label: '復古牛皮紙',
     baseColor: '#e4d2b4',
     defaultGridColor: '#8d5b3e',
+    isDark: false,
   },
   {
     id: 'darkSlate',
@@ -161,7 +243,42 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     defaultGridColor: '#a6894b',
     isDark: true,
   },
+  {
+    id: 'obsidian',
+    label: '墨玉純黑紙',
+    baseColor: '#0e0f12',
+    defaultGridColor: '#64748b',
+    isDark: true,
+  },
+  {
+    id: 'midnightIndigo',
+    label: '靛藍夜紙',
+    baseColor: '#131c2e',
+    defaultGridColor: '#60a5fa',
+    isDark: true,
+  },
+  {
+    id: 'chalkboard',
+    label: '經典黑板綠',
+    baseColor: '#1a2e25',
+    defaultGridColor: '#86efac',
+    isDark: true,
+  },
 ];
+
+export function isPaperDark(material: PaperMaterial): boolean {
+  return Boolean(PAPER_MATERIALS.find((m) => m.id === material)?.isDark);
+}
+
+/** Returns relative luminance (0..1) of a #RRGGBB hex color */
+export function getHexLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 0.5;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
 export interface GridMeta {
   id: GridType;
@@ -185,10 +302,11 @@ export const DEFAULT_BRUSH: BrushSettings = {
   type: 'fude',
   color: '#1c1917',
   size: 22,
-  pressureStrength: 1.45,
+  pressureStrength: 1.35,
   opacity: 0.96,
-  hardness: 0.15,
+  hardness: 0.18,
   palmRejection: false,
+  eraserMode: 'stroke',
 };
 
 export const DEFAULT_PAPER: PaperSettings = {
@@ -210,4 +328,16 @@ export const DEFAULT_TRACE: TraceSettings = {
   fontStack: ['lxgw-wenkai', 'iansui', 'klee-one', 'noto-serif-tc'],
   fontScale: 0.76,
   showUnderGrid: true,
+};
+
+export const DEFAULT_PREFS: AppPreferences = {
+  themeMode: 'system',
+  paperFollowsTheme: true,
+  autoContrastBrush: true,
+  stylusButtonAction: 'strokeEraser',
+  wheelBehavior: 'scroll',
+  lastLightPaper: 'xuan',
+  lastDarkPaper: 'darkSlate',
+  lightPaperBrushColor: '#1c1917',
+  darkPaperBrushColor: '#f5f5f4',
 };

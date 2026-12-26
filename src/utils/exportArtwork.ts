@@ -74,7 +74,8 @@ export function renderCompositeCanvas(
   trace: TraceSettings,
   displayText: string,
   strokes: StrokeRecord[],
-  options: ExportOptions
+  options: ExportOptions,
+  pageIndex = 0
 ): HTMLCanvasElement {
   const scale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
   const canvas = document.createElement('canvas');
@@ -87,6 +88,7 @@ export function renderCompositeCanvas(
   renderPaperComposite(ctx, width, height, paper, trace, displayText, {
     includeGrid: options.includeGrid,
     includeTrace: options.includeTrace,
+    pageIndex,
   });
 
   // Render ink on an offscreen transparent canvas so eraser strokes don't erase the paper!

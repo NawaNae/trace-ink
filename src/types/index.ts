@@ -1,11 +1,30 @@
 export type BrushType =
   | 'fude'
+  | 'jianhao'
   | 'fountain'
+  | 'flatPen'
   | 'brushPen'
   | 'gelPen'
+  | 'ballpoint'
   | 'pencil'
+  | 'chalk'
+  | 'marker'
   | 'watercolor'
   | 'eraser';
+
+export type EraserMode = 'stroke' | 'lasso' | 'pixel';
+
+export type StylusButtonAction =
+  | 'strokeEraser'
+  | 'lassoEraser'
+  | 'pixelEraser'
+  | 'undo'
+  | 'pan'
+  | 'none';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type WheelBehavior = 'scroll' | 'page' | 'zoom';
 
 export interface BrushSettings {
   type: BrushType;
@@ -19,6 +38,8 @@ export interface BrushSettings {
   hardness: number;
   /** When true, ignore touch input when a stylus is used (palm rejection) */
   palmRejection: boolean;
+  /** Eraser mode when eraser is active (default: 'stroke') */
+  eraserMode: EraserMode;
 }
 
 export type PaperMaterial =
@@ -27,7 +48,10 @@ export type PaperMaterial =
   | 'kraft'
   | 'ivory'
   | 'goldXuan'
-  | 'darkSlate';
+  | 'darkSlate'
+  | 'obsidian'
+  | 'midnightIndigo'
+  | 'chalkboard';
 
 export type GridType =
   | 'none'
@@ -64,10 +88,22 @@ export interface TraceSettings {
   color: string;
   /** Ordered list of font IDs for multi-font CSS fallback priority */
   fontStack: string[];
-  /** Scale multiplier relative to grid cell size (0.55 - 0.95) */
+  /** Scale multiplier relative to grid cell size (0.5 - 0.95) */
   fontScale: number;
   /** Render trace characters underneath the grid lines */
   showUnderGrid: boolean;
+}
+
+export interface AppPreferences {
+  themeMode: ThemeMode;
+  paperFollowsTheme: boolean;
+  autoContrastBrush: boolean;
+  stylusButtonAction: StylusButtonAction;
+  wheelBehavior: WheelBehavior;
+  lastLightPaper: PaperMaterial;
+  lastDarkPaper: PaperMaterial;
+  lightPaperBrushColor: string;
+  darkPaperBrushColor: string;
 }
 
 export interface StrokePoint {

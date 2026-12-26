@@ -1,34 +1,53 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Eraser,
+  FilePlus2,
   Grid3X3,
+  Hand,
   Image as ImageIcon,
+  Lock,
+  Minus,
   PenTool,
+  Plus,
   Redo2,
   RotateCcw,
+  Settings,
   Share2,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { BrushDrawer } from './components/BrushDrawer';
-import { CanvasStage } from './components/CanvasStage';
+import { CanvasStage, type ViewportState } from './components/CanvasStage';
 import { GalleryShareModal } from './components/GalleryShareModal';
 import { PaperDrawer } from './components/PaperDrawer';
+import { SettingsDrawer } from './components/SettingsDrawer';
 import { SplitReferencePane } from './components/SplitReferencePane';
 import { TextFontDrawer } from './components/TextFontDrawer';
 import {
   BRUSH_PRESETS,
   DEFAULT_BRUSH,
   DEFAULT_PAPER,
+  DEFAULT_PREFS,
   DEFAULT_TRACE,
   GRID_TYPES,
   PAPER_MATERIALS,
+  getHexLuminance,
+  isPaperDark,
 } from './data/presets';
+import { computeTotalTracePages } from './engine/paperRenderer';
 import type {
+  AppPreferences,
   ArtworkItem,
   BrushSettings,
+  BrushType,
+  EraserMode,
   ExportOptions,
+  PaperMaterial,
   PaperSettings,
   StrokeRecord,
   TraceSettings,
@@ -43,26 +62,85 @@ import {
   savePersistedSettings,
 } from './utils/storage';
 
-type ActivePanel = 'brush' | 'paper' | 'text' | null;
+type ActivePanel = 'brush' | 'paper' | 'text' | 'settings' | null;
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const DEFAULT_VIEWPORT: ViewportState = { zoom: 1, panX: 0, panY: 0 };
 
 export function App() {
   const initialSettings = useMemo(() => loadPersistedSettings(), []);
 
-  const [brush, setBrush] = useState<BrushSettings>(() => ({
-    ...DEFAULT_BRUSH,
-    ...initialSettings?.brush,
-  }));
-  const [paper, setPaper] = useState<PaperSettings>(() => ({
-    ...DEFAULT_PAPER,
-    ...initialSettings?.paper,
-  }));
-  const [trace, setTrace] = useState<TraceSettings>(() => ({
-    ...DEFAULT_TRACE,
-    ...initialSettings?.trace,
+  const [prefs, setPrefs] = useState<AppPreferences>(() => ({
+    ...DEFAULT_PREFS,
+    ...initialSettings?.prefs,
   }));
 
-  const [strokes, setStrokes] = useState<StrokeRecord[]>([]);
-  const [redoStack, setRedoStack] = useState<StrokeRecord[]>([]);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  // Listen to OS/browser dark mode preference
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const effectiveDarkUi =
+    prefs.themeMode === 'system' ? systemDark : prefs.themeMode === 'dark';
+
+  const [paper, setPaper] = useState<PaperSettings>(() => {
+    const saved = { ...DEFAULT_PAPER, ...initialSettings?.paper };
+    if (!initialSettings?.paper && DEFAULT_PREFS.paperFollowsTheme && systemDark) {
+      const darkMeta = PAPER_MATERIALS.find((m) => m.id === 'darkSlate')!;
+      return {
+        ...saved,
+        material: darkMeta.id,
+        gridColor: darkMeta.defaultGridColor,
+      };
+    }
+    return saved;
+  });
+
+  const [brush, setBrush] = useState<BrushSettings>(() => {
+    const saved = {
+      ...DEFAULT_BRUSH,
+      ...initialSettings?.brush,
+      eraserMode: initialSettings?.brush?.eraserMode ?? 'stroke',
+    };
+    if (!initialSettings?.brush && isPaperDark(paper.material)) {
+      return { ...saved, color: DEFAULT_PREFS.darkPaperBrushColor };
+    }
+    return saved;
+  });
+
+  const [trace, setTrace] = useState<TraceSettings>(() => {
+    const saved = { ...DEFAULT_TRACE, ...initialSettings?.trace };
+    if (!initialSettings?.trace && isPaperDark(paper.material)) {
+      return { ...saved, color: '#e7e5e4' };
+    }
+    return saved;
+  });
+
+  // Multi-page stroke storage + per-page snapshot undo/redo
+  const [pageIndex, setPageIndex] = useState<number>(0);
+  const [manualPageCount, setManualPageCount] = useState<number>(1);
+  const [pagesStrokes, setPagesStrokes] = useState<Record<number, StrokeRecord[]>>({});
+  const [undoHistory, setUndoHistory] = useState<Record<number, StrokeRecord[][]>>({});
+  const [redoHistory, setRedoHistory] = useState<Record<number, StrokeRecord[][]>>({});
+
+  // Viewport Pan/Zoom & Anti-accidental-touch Lock
+  const [viewport, setViewport] = useState<ViewportState>(DEFAULT_VIEWPORT);
+  const [viewportUnlocked, setViewportUnlocked] = useState<boolean>(false);
+
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const [modalState, setModalState] = useState<{
     open: boolean;
@@ -70,20 +148,47 @@ export function App() {
   }>({ open: false, tab: 'share' });
   const [artworks, setArtworks] = useState<ArtworkItem[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [stageSize, setStageSize] = useState({ width: 900, height: 650 });
 
-  const stageSizeRef = useRef({ width: 900, height: 650 });
+  // PWA install prompt
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const isStandalone = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as unknown as { standalone?: boolean }).standalone)
+    );
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const lastDrawingBrushRef = useRef<BrushType>(
+    brush.type === 'eraser' ? 'fude' : brush.type
+  );
+  useEffect(() => {
+    if (brush.type !== 'eraser') {
+      lastDrawingBrushRef.current = brush.type;
+    }
+  }, [brush.type]);
+
   const toastTimerRef = useRef<number | null>(null);
-
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
   }, []);
 
-  // Persist user preferences automatically
+  // Persist settings automatically
   useEffect(() => {
-    savePersistedSettings({ brush, paper, trace });
-  }, [brush, paper, trace]);
+    savePersistedSettings({ brush, paper, trace, prefs });
+  }, [brush, paper, trace, prefs]);
 
   // Load saved artworks from IndexedDB
   useEffect(() => {
@@ -92,50 +197,247 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  const currentPaperIsDark = isPaperDark(paper.material);
+
+  // Sync brush & trace color contrast whenever paper switches between light <-> dark
+  const applyPaperContrastSwitch = useCallback(
+    (targetDark: boolean, targetMaterial?: PaperMaterial) => {
+      setPrefs((prev) => {
+        const nextPrefs = { ...prev };
+        if (targetMaterial) {
+          if (targetDark) nextPrefs.lastDarkPaper = targetMaterial;
+          else nextPrefs.lastLightPaper = targetMaterial;
+        }
+        return nextPrefs;
+      });
+
+      if (prefs.autoContrastBrush) {
+        setBrush((b) => {
+          const lum = getHexLuminance(b.color);
+          if (targetDark && lum < 0.42) {
+            const candidate =
+              getHexLuminance(prefs.darkPaperBrushColor) >= 0.42
+                ? prefs.darkPaperBrushColor
+                : '#f5f5f4';
+            setPrefs((p) => ({ ...p, lightPaperBrushColor: b.color }));
+            return { ...b, color: candidate };
+          }
+          if (!targetDark && lum > 0.58) {
+            const candidate =
+              getHexLuminance(prefs.lightPaperBrushColor) <= 0.58
+                ? prefs.lightPaperBrushColor
+                : '#1c1917';
+            setPrefs((p) => ({ ...p, darkPaperBrushColor: b.color }));
+            return { ...b, color: candidate };
+          }
+          return b;
+        });
+      }
+
+      setTrace((t) => {
+        const lum = getHexLuminance(t.color);
+        if (targetDark && lum < 0.45) {
+          return { ...t, color: '#e7e5e4' };
+        }
+        if (!targetDark && lum > 0.68) {
+          return { ...t, color: '#78716c' };
+        }
+        return t;
+      });
+    },
+    [prefs.autoContrastBrush, prefs.darkPaperBrushColor, prefs.lightPaperBrushColor]
+  );
+
+  // Remember preferred brush color per paper tone when user picks a color manually
+  const handleBrushChange = useCallback(
+    (next: BrushSettings) => {
+      if (next.color !== brush.color && next.type !== 'eraser') {
+        const lum = getHexLuminance(next.color);
+        if (currentPaperIsDark && lum >= 0.4) {
+          setPrefs((p) => ({ ...p, darkPaperBrushColor: next.color }));
+        } else if (!currentPaperIsDark && lum <= 0.6) {
+          setPrefs((p) => ({ ...p, lightPaperBrushColor: next.color }));
+        }
+      }
+      setBrush(next);
+    },
+    [brush.color, currentPaperIsDark]
+  );
+
+  // When theme changes and paperFollowsTheme is enabled, switch paper light <-> dark automatically
+  const prevEffectiveDarkRef = useRef<boolean>(effectiveDarkUi);
+  useEffect(() => {
+    if (prevEffectiveDarkRef.current === effectiveDarkUi) return;
+    prevEffectiveDarkRef.current = effectiveDarkUi;
+
+    if (!prefs.paperFollowsTheme) return;
+    const currentlyDark = isPaperDark(paper.material);
+    if (currentlyDark === effectiveDarkUi) return;
+
+    const targetMatId = effectiveDarkUi
+      ? prefs.lastDarkPaper
+      : prefs.lastLightPaper;
+    const meta =
+      PAPER_MATERIALS.find((m) => m.id === targetMatId) ??
+      PAPER_MATERIALS.find((m) => m.isDark === effectiveDarkUi)!;
+
+    setPaper((p) => ({
+      ...p,
+      material: meta.id,
+      gridColor: meta.defaultGridColor,
+    }));
+    applyPaperContrastSwitch(meta.isDark, meta.id);
+  }, [
+    effectiveDarkUi,
+    prefs.paperFollowsTheme,
+    prefs.lastDarkPaper,
+    prefs.lastLightPaper,
+    paper.material,
+    applyPaperContrastSwitch,
+  ]);
+
   // Converted display text (Original / Traditional TW / Simplified CN)
   const displayText = useMemo(
     () => convertScript(trace.text, trace.conversion),
     [trace.text, trace.conversion]
   );
 
-  const handleCommitStroke = useCallback((stroke: StrokeRecord) => {
-    setStrokes((prev) => [...prev, stroke]);
-    setRedoStack([]);
-  }, []);
+  const traceTotalPages = useMemo(
+    () =>
+      computeTotalTracePages(
+        stageSize.width,
+        stageSize.height,
+        paper,
+        trace,
+        displayText
+      ),
+    [stageSize.width, stageSize.height, paper, trace, displayText]
+  );
+
+  const totalPages = useMemo(() => {
+    const maxStrokePage = Object.keys(pagesStrokes).reduce(
+      (max, k) => Math.max(max, Number(k) + 1),
+      1
+    );
+    return Math.max(1, manualPageCount, traceTotalPages, maxStrokePage);
+  }, [manualPageCount, traceTotalPages, pagesStrokes]);
+
+  const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
+
+  const currentStrokes = useMemo(
+    () => pagesStrokes[safePageIndex] ?? [],
+    [pagesStrokes, safePageIndex]
+  );
+  const currentUndoStack = undoHistory[safePageIndex] ?? [];
+  const currentRedoStack = redoHistory[safePageIndex] ?? [];
+
+  const handleCommitStroke = useCallback(
+    (stroke: StrokeRecord) => {
+      setPagesStrokes((prev) => {
+        const cur = prev[pageIndex] ?? [];
+        setUndoHistory((u) => ({
+          ...u,
+          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
+        }));
+        setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
+        return { ...prev, [pageIndex]: [...cur, stroke] };
+      });
+    },
+    [pageIndex]
+  );
+
+  const handleDeleteStrokes = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      setPagesStrokes((prev) => {
+        const cur = prev[pageIndex] ?? [];
+        const next = cur.filter((s) => !idSet.has(s.id));
+        if (next.length === cur.length) return prev;
+        setUndoHistory((u) => ({
+          ...u,
+          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
+        }));
+        setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
+        return { ...prev, [pageIndex]: next };
+      });
+    },
+    [pageIndex]
+  );
 
   const handleUndo = useCallback(() => {
-    setStrokes((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [...r, last]);
-      return prev.slice(0, -1);
+    setUndoHistory((u) => {
+      const stack = u[pageIndex] ?? [];
+      if (stack.length === 0) return u;
+      const previous = stack[stack.length - 1];
+      setPagesStrokes((prev) => {
+        const cur = prev[pageIndex] ?? [];
+        setRedoHistory((r) => ({
+          ...r,
+          [pageIndex]: [...(r[pageIndex] ?? []).slice(-49), cur],
+        }));
+        return { ...prev, [pageIndex]: previous };
+      });
+      return { ...u, [pageIndex]: stack.slice(0, -1) };
     });
-  }, []);
+  }, [pageIndex]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      setStrokes((s) => [...s, next]);
-      return prev.slice(0, -1);
+    setRedoHistory((r) => {
+      const stack = r[pageIndex] ?? [];
+      if (stack.length === 0) return r;
+      const next = stack[stack.length - 1];
+      setPagesStrokes((prev) => {
+        const cur = prev[pageIndex] ?? [];
+        setUndoHistory((u) => ({
+          ...u,
+          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
+        }));
+        return { ...prev, [pageIndex]: next };
+      });
+      return { ...r, [pageIndex]: stack.slice(0, -1) };
     });
-  }, []);
+  }, [pageIndex]);
 
   const handleClear = useCallback(() => {
-    if (strokes.length === 0) return;
-    if (window.confirm('確定要清空目前畫布上的所有筆跡嗎？')) {
-      setStrokes([]);
-      setRedoStack([]);
-      showToast('已清空畫布');
+    if (currentStrokes.length === 0) return;
+    if (window.confirm('確定要清空本頁畫布上的所有筆跡嗎？')) {
+      setUndoHistory((u) => ({
+        ...u,
+        [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), currentStrokes],
+      }));
+      setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
+      setPagesStrokes((prev) => ({ ...prev, [pageIndex]: [] }));
+      showToast('已清空本頁筆跡');
     }
-  }, [strokes.length, showToast]);
+  }, [currentStrokes, pageIndex, showToast]);
 
-  // Keyboard shortcuts (Ctrl/Cmd + Z, Ctrl/Cmd + Y)
+  const handlePageStep = useCallback(
+    (delta: -1 | 1) => {
+      setPageIndex((cur) => {
+        const next = cur + delta;
+        if (next < 0 || next >= totalPages) return cur;
+        return next;
+      });
+    },
+    [totalPages]
+  );
+
+  const handleAddPage = useCallback(() => {
+    const nextTotal = totalPages + 1;
+    setManualPageCount(nextTotal);
+    setPageIndex(nextTotal - 1);
+    setViewport(DEFAULT_VIEWPORT);
+    showToast(`已新增第 ${nextTotal} 頁`);
+  }, [totalPages, showToast]);
+
+  // Keyboard shortcuts (Ctrl/Cmd + Z, Ctrl/Cmd + Y, PageUp/PageDown)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
       ) {
         return;
       }
@@ -146,34 +448,21 @@ export function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         handleRedo();
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        handlePageStep(1);
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        handlePageStep(-1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
-
-  // Smart color hint when switching between dark slate paper and light papers
-  const handlePaperThemeHint = useCallback((isDark: boolean) => {
-    if (isDark) {
-      setBrush((b) =>
-        b.color.toLowerCase() === '#1c1917' ? { ...b, color: '#c89b3c' } : b
-      );
-      setTrace((t) =>
-        t.color.toLowerCase() === '#78716c' ? { ...t, color: '#e7e5e4' } : t
-      );
-    } else {
-      setBrush((b) =>
-        b.color.toLowerCase() === '#f5f5f4' ? { ...b, color: '#1c1917' } : b
-      );
-      setTrace((t) =>
-        t.color.toLowerCase() === '#e7e5e4' ? { ...t, color: '#78716c' } : t
-      );
-    }
-  }, []);
+  }, [handleUndo, handleRedo, handlePageStep]);
 
   const handleGeneratePreview = useCallback(
     (options: ExportOptions): string | null => {
-      const { width, height } = stageSizeRef.current;
+      const { width, height } = stageSize;
       if (width <= 0 || height <= 0) return null;
       const canvas = renderCompositeCanvas(
         width,
@@ -181,25 +470,27 @@ export function App() {
         paper,
         trace,
         displayText,
-        strokes,
-        options
+        currentStrokes,
+        options,
+        pageIndex
       );
       return canvas.toDataURL('image/png');
     },
-    [paper, trace, displayText, strokes]
+    [stageSize, paper, trace, displayText, currentStrokes, pageIndex]
   );
 
   const handleSaveArtwork = useCallback(
     async (title: string, options: ExportOptions) => {
-      const { width, height } = stageSizeRef.current;
+      const { width, height } = stageSize;
       const canvas = renderCompositeCanvas(
         width,
         height,
         paper,
         trace,
         displayText,
-        strokes,
-        options
+        currentStrokes,
+        options,
+        pageIndex
       );
       const dataUrl = canvas.toDataURL('image/png');
       const thumbnailUrl = createThumbnail(canvas);
@@ -219,14 +510,14 @@ export function App() {
           paperName: paperMeta?.label ?? paper.material,
           gridName: gridMeta?.label ?? paper.gridType,
           textSnippet: displayText.slice(0, 24),
-          strokeCount: strokes.length,
+          strokeCount: currentStrokes.length,
         },
       };
 
       await saveArtwork(item);
       setArtworks((prev) => [item, ...prev]);
     },
-    [brush.type, paper, trace, displayText, strokes]
+    [stageSize, brush.type, paper, trace, displayText, currentStrokes, pageIndex]
   );
 
   const handleDeleteArtwork = useCallback(
@@ -238,6 +529,16 @@ export function App() {
     [showToast]
   );
 
+  const handleInstallPwa = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      showToast('正在安裝墨跡臨摹 App...');
+      setInstallPrompt(null);
+    }
+  }, [installPrompt, showToast]);
+
   const activeBrushMeta =
     BRUSH_PRESETS.find((b) => b.type === brush.type) ?? BRUSH_PRESETS[0];
 
@@ -247,17 +548,56 @@ export function App() {
 
   const quickToggleEraser = () => {
     if (brush.type === 'eraser') {
-      setBrush((b) => ({ ...b, type: 'fude', size: 22 }));
+      const prevType = lastDrawingBrushRef.current || 'fude';
+      const preset = BRUSH_PRESETS.find((b) => b.type === prevType) ?? BRUSH_PRESETS[0];
+      setBrush((b) => ({
+        ...b,
+        type: preset.type,
+        size: preset.defaultSize,
+        pressureStrength: preset.defaultPressure,
+        hardness: preset.defaultHardness,
+        opacity: preset.defaultOpacity,
+      }));
     } else {
-      setBrush((b) => ({ ...b, type: 'eraser', size: 24 }));
+      setBrush((b) => ({
+        ...b,
+        type: 'eraser',
+        eraserMode: b.eraserMode || 'stroke',
+        size: 24,
+      }));
     }
   };
 
+  const adjustZoom = (delta: number) => {
+    setViewport((vp) => {
+      const nextZoom = Math.min(3.5, Math.max(0.6, Number((vp.zoom + delta).toFixed(2))));
+      return nextZoom === 1 ? DEFAULT_VIEWPORT : { ...vp, zoom: nextZoom };
+    });
+  };
+
+  const adjustGridFontSize = (delta: number) => {
+    setPaper((p) => ({
+      ...p,
+      gridSize: Math.min(156, Math.max(44, p.gridSize + delta)),
+    }));
+  };
+
+  const dockBg = effectiveDarkUi
+    ? 'bg-stone-900/95 border-stone-800 text-stone-100'
+    : 'bg-white/95 border-stone-200/90 text-stone-800';
+  const dockBtnInactive = effectiveDarkUi
+    ? 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+    : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100';
+
   return (
-    <div className="h-dvh w-screen flex flex-col bg-stone-200 text-stone-900 overflow-hidden">
+    <div
+      className={`h-dvh w-screen flex flex-col overflow-hidden ${
+        effectiveDarkUi ? 'bg-stone-950 text-stone-100' : 'bg-stone-200 text-stone-900'
+      }`}
+    >
       {/* Compact Top Header */}
       <header className="safe-top z-20 flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-red-700 flex items-center justify-center text-white font-serif font-bold text-sm shadow-sm shrink-0">
             墨
           </div>
@@ -265,8 +605,12 @@ export function App() {
             <h1 className="text-sm font-semibold tracking-wide leading-tight truncate">
               墨跡臨摹
             </h1>
-            <p className="text-[10px] text-stone-400 leading-tight hidden sm:block">
-              Trace Ink · {trace.mode === 'overlay' ? '臨摹疊字' : trace.mode === 'split' ? '分割對臨' : '自由書寫'}
+            <p className="text-[10px] text-stone-400 leading-tight hidden sm:block truncate">
+              {trace.mode === 'overlay'
+                ? '臨摹疊字'
+                : trace.mode === 'split'
+                  ? '分割對臨'
+                  : '自由書寫'}
               {trace.mode !== 'free' && trace.title ? ` · ${trace.title}` : ''}
             </p>
           </div>
@@ -277,7 +621,7 @@ export function App() {
           <button
             type="button"
             onClick={handleUndo}
-            disabled={strokes.length === 0}
+            disabled={currentUndoStack.length === 0}
             className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
             title="復原 (Ctrl+Z)"
           >
@@ -286,7 +630,7 @@ export function App() {
           <button
             type="button"
             onClick={handleRedo}
-            disabled={redoStack.length === 0}
+            disabled={currentRedoStack.length === 0}
             className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
             title="重做 (Ctrl+Y)"
           >
@@ -295,14 +639,14 @@ export function App() {
           <button
             type="button"
             onClick={handleClear}
-            disabled={strokes.length === 0}
+            disabled={currentStrokes.length === 0}
             className="p-2 rounded-xl hover:bg-red-500/20 text-stone-300 hover:text-red-300 disabled:opacity-30 transition"
-            title="清空畫布"
+            title="清空本頁"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
 
-          <div className="w-px h-5 bg-stone-700 mx-0.5 sm:mx-1" />
+          <div className="w-px h-5 bg-stone-700 mx-0.5" />
 
           <button
             type="button"
@@ -311,7 +655,7 @@ export function App() {
             title="作品集"
           >
             <ImageIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">作品集</span>
+            <span className="hidden md:inline">作品集</span>
             {artworks.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-amber-600/80 text-[10px] font-mono">
                 {artworks.length}
@@ -325,10 +669,158 @@ export function App() {
             className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span>儲存分享</span>
+            <span className="hidden xs:inline sm:inline">儲存</span>
           </button>
         </div>
       </header>
+
+      {/* Prominent Quick Workspace Bar: Pan/Zoom Lock, Zoom, Font/Grid Size, Pagination */}
+      <div
+        className={`z-10 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 border-b text-xs shrink-0 overflow-x-auto ${
+          effectiveDarkUi
+            ? 'bg-stone-900/90 border-stone-800 text-stone-200'
+            : 'bg-stone-100/95 border-stone-200/90 text-stone-700'
+        }`}
+      >
+        {/* Left: Anti-accidental-touch Move/Zoom Lock Toggle */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewportUnlocked((v) => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl font-semibold border transition ${
+              viewportUnlocked
+                ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-xs'
+                : effectiveDarkUi
+                  ? 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                  : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+            }`}
+            title="解鎖後可用單指拖曳移動與雙指縮放畫布，鎖定時可防止手掌誤觸"
+          >
+            {viewportUnlocked ? (
+              <>
+                <Hand className="w-3.5 h-3.5" />
+                <span>移動中</span>
+              </>
+            ) : (
+              <>
+                <Lock className="w-3.5 h-3.5" />
+                <span>書寫鎖定</span>
+              </>
+            )}
+          </button>
+
+          {/* Prominent Font / Grid Size Controls */}
+          <div
+            className={`flex items-center rounded-xl border overflow-hidden ${
+              effectiveDarkUi
+                ? 'bg-stone-800 border-stone-700'
+                : 'bg-white border-stone-300'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => adjustGridFontSize(-8)}
+              className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
+              title="縮小字格與字體"
+            >
+              <span>字</span>
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="px-1.5 text-[11px] font-mono opacity-75">
+              {paper.gridSize}
+            </span>
+            <button
+              type="button"
+              onClick={() => adjustGridFontSize(8)}
+              className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
+              title="放大字格與字體"
+            >
+              <span>字</span>
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* Prominent Canvas Zoom Controls */}
+          <div
+            className={`flex items-center rounded-xl border overflow-hidden ${
+              effectiveDarkUi
+                ? 'bg-stone-800 border-stone-700'
+                : 'bg-white border-stone-300'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => adjustZoom(-0.2)}
+              className="p-1.5 hover:bg-amber-500/15 transition"
+              title="縮小畫布"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewport(DEFAULT_VIEWPORT)}
+              className="px-1.5 py-1 text-[11px] font-mono hover:bg-amber-500/15 transition"
+              title="點擊重置為 100%"
+            >
+              {Math.round(viewport.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(0.2)}
+              className="p-1.5 hover:bg-amber-500/15 transition"
+              title="放大畫布"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Right: Dedicated Page Turn Controls (Anti-accidental-touch) */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div
+            className={`flex items-center rounded-xl border overflow-hidden ${
+              effectiveDarkUi
+                ? 'bg-stone-800 border-stone-700'
+                : 'bg-white border-stone-300'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => handlePageStep(-1)}
+              disabled={pageIndex <= 0}
+              className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+              title="上一頁 (PageUp)"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-2 text-[11px] font-mono">
+              {pageIndex + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => handlePageStep(1)}
+              disabled={pageIndex >= totalPages - 1}
+              className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+              title="下一頁 (PageDown)"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleAddPage}
+            className={`p-1.5 rounded-xl border transition ${
+              effectiveDarkUi
+                ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                : 'bg-white border-stone-300 hover:bg-stone-50'
+            }`}
+            title="新增空白頁"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
 
       {/* Main Workspace: Optional Split Reference + Dual-Layer Ink Canvas */}
       <main className="relative flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
@@ -345,12 +837,46 @@ export function App() {
           paper={paper}
           trace={trace}
           displayText={displayText}
-          strokes={strokes}
+          pageIndex={pageIndex}
+          totalPages={totalPages}
+          strokes={currentStrokes}
+          viewport={viewport}
+          viewportUnlocked={viewportUnlocked}
+          stylusButtonAction={prefs.stylusButtonAction}
+          wheelBehavior={prefs.wheelBehavior}
+          onViewportChange={setViewport}
+          onPageStep={handlePageStep}
           onCommitStroke={handleCommitStroke}
-          onSizeChange={(s) => {
-            stageSizeRef.current = s;
-          }}
+          onDeleteStrokes={handleDeleteStrokes}
+          onUndo={handleUndo}
+          onSizeChange={setStageSize}
         />
+
+        {/* Floating Eraser Sub-mode Pill when Eraser is Active */}
+        {brush.type === 'eraser' && !activePanel && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-2xl bg-stone-900/90 text-stone-100 border border-stone-700/80 shadow-xl backdrop-blur-md">
+            {(
+              [
+                { id: 'stroke', label: '筆畫刪除' },
+                { id: 'lasso', label: '圈選刪除' },
+                { id: 'pixel', label: '局部擦除' },
+              ] as { id: EraserMode; label: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setBrush((b) => ({ ...b, eraserMode: m.id }))}
+                className={`px-3 py-1 rounded-xl text-xs font-semibold transition ${
+                  (brush.eraserMode || 'stroke') === m.id
+                    ? 'bg-amber-500 text-stone-950'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Slide-over (Desktop) / Bottom Sheet (Mobile) Settings Drawer */}
         {activePanel && (
@@ -360,27 +886,39 @@ export function App() {
               onClick={() => setActivePanel(null)}
             />
             <section
-              className="fixed md:absolute z-40 bottom-0 left-0 right-0 md:left-auto md:top-3 md:bottom-3 md:right-3 md:w-[350px]
-                max-h-[78dvh] md:max-h-none bg-white/97 backdrop-blur-xl rounded-t-3xl md:rounded-2xl shadow-2xl border border-stone-200/90
-                flex flex-col overflow-hidden"
+              className={`fixed md:absolute z-40 bottom-0 left-0 right-0 md:left-auto md:top-3 md:bottom-3 md:right-3 md:w-[360px]
+                max-h-[80dvh] md:max-h-none backdrop-blur-xl rounded-t-3xl md:rounded-2xl shadow-2xl border
+                flex flex-col overflow-hidden ${
+                  activePanel === 'settings' && effectiveDarkUi
+                    ? 'bg-stone-900/97 border-stone-700 text-stone-100'
+                    : 'bg-white/97 border-stone-200/90 text-stone-900'
+                }`}
             >
               {/* Drag handle on mobile */}
               <div className="flex justify-center pt-2 pb-0.5 md:hidden">
-                <div className="w-10 h-1 rounded-full bg-stone-300" />
+                <div className="w-10 h-1 rounded-full bg-stone-400/60" />
               </div>
 
-              <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200/80 shrink-0">
-                <h2 className="text-sm font-bold text-stone-800">
+              <div
+                className={`flex items-center justify-between px-4 py-3 border-b shrink-0 ${
+                  activePanel === 'settings' && effectiveDarkUi
+                    ? 'border-stone-800'
+                    : 'border-stone-200/80'
+                }`}
+              >
+                <h2 className="text-sm font-bold">
                   {activePanel === 'brush'
-                    ? '筆刷與壓感設定'
+                    ? '筆刷、墨色與壓感'
                     : activePanel === 'paper'
-                      ? '紙張材質與格線'
-                      : '字帖、經典與多字體'}
+                      ? '亮暗紙張與格線'
+                      : activePanel === 'text'
+                        ? '字帖、經典與多字體'
+                        : '設定'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setActivePanel(null)}
-                  className="p-1.5 rounded-full hover:bg-stone-100 text-stone-500 transition"
+                  className="p-1.5 rounded-full hover:bg-stone-500/15 transition"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -388,13 +926,17 @@ export function App() {
 
               <div className="flex-1 overflow-y-auto p-4 safe-bottom">
                 {activePanel === 'brush' && (
-                  <BrushDrawer brush={brush} onChange={setBrush} />
+                  <BrushDrawer
+                    brush={brush}
+                    isDarkPaper={currentPaperIsDark}
+                    onChange={handleBrushChange}
+                  />
                 )}
                 {activePanel === 'paper' && (
                   <PaperDrawer
                     paper={paper}
                     onChange={setPaper}
-                    onPaperThemeHint={handlePaperThemeHint}
+                    onPaperThemeHint={applyPaperContrastSwitch}
                   />
                 )}
                 {activePanel === 'text' && (
@@ -405,6 +947,22 @@ export function App() {
                     onChangePaper={setPaper}
                   />
                 )}
+                {activePanel === 'settings' && (
+                  <SettingsDrawer
+                    prefs={prefs}
+                    brush={brush}
+                    isDarkUi={effectiveDarkUi}
+                    canInstallPwa={Boolean(installPrompt)}
+                    isStandalone={isStandalone}
+                    onChangePrefs={setPrefs}
+                    onChangeBrush={handleBrushChange}
+                    onInstallPwa={handleInstallPwa}
+                    onResetViewport={() => {
+                      setViewport(DEFAULT_VIEWPORT);
+                      showToast('已重置畫布縮放與位置');
+                    }}
+                  />
+                )}
               </div>
             </section>
           </>
@@ -412,51 +970,62 @@ export function App() {
       </main>
 
       {/* Mobile-Friendly Bottom Control Dock */}
-      <footer className="safe-bottom z-20 bg-white/95 backdrop-blur-md border-t border-stone-200/90 px-3 py-2 shrink-0">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+      <footer
+        className={`safe-bottom z-20 backdrop-blur-md border-t px-2.5 sm:px-3 py-2 shrink-0 ${dockBg}`}
+      >
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
           {/* Quick Brush Status & Button */}
           <button
             type="button"
             onClick={() => togglePanel('brush')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-2xl text-xs font-semibold border transition ${
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
               activePanel === 'brush'
-                ? 'bg-stone-900 text-amber-50 border-stone-900 shadow-sm'
-                : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                : dockBtnInactive
             }`}
           >
             <span
-              className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
+              className="w-3.5 h-3.5 rounded-full border border-black/25 shrink-0"
               style={{
                 backgroundColor:
                   brush.type === 'eraser' ? '#f5f5f4' : brush.color,
               }}
             />
-            <PenTool className="w-3.5 h-3.5 shrink-0" />
+            <PenTool className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
             <span className="truncate">{activeBrushMeta.shortLabel}</span>
           </button>
 
-          {/* Quick Eraser Toggle */}
+          {/* Quick Eraser Toggle (Defaults to Stroke Eraser) */}
           <button
             type="button"
             onClick={quickToggleEraser}
-            className={`p-2.5 rounded-2xl border transition shrink-0 ${
+            className={`px-2.5 py-2 rounded-2xl border transition shrink-0 flex items-center gap-1 text-xs font-semibold ${
               brush.type === 'eraser'
-                ? 'bg-amber-100 text-amber-900 border-amber-400'
-                : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-xs'
+                : dockBtnInactive
             }`}
-            title="快速切換橡皮擦"
+            title="快速切換橡皮擦（預設為筆畫刪除）"
           >
             <Eraser className="w-4 h-4" />
+            <span className="hidden sm:inline">
+              {brush.type === 'eraser'
+                ? brush.eraserMode === 'lasso'
+                  ? '圈選刪'
+                  : brush.eraserMode === 'pixel'
+                    ? '局部擦'
+                    : '筆畫擦'
+                : '橡皮擦'}
+            </span>
           </button>
 
           {/* Paper & Grid Button */}
           <button
             type="button"
             onClick={() => togglePanel('paper')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold border transition ${
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
               activePanel === 'paper'
-                ? 'bg-stone-900 text-amber-50 border-stone-900 shadow-sm'
-                : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                : dockBtnInactive
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5 shrink-0" />
@@ -469,14 +1038,29 @@ export function App() {
           <button
             type="button"
             onClick={() => togglePanel('text')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold border transition ${
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
               activePanel === 'text'
-                ? 'bg-stone-900 text-amber-50 border-stone-900 shadow-sm'
-                : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                : dockBtnInactive
             }`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">字帖・字體</span>
+            <span className="truncate">字帖</span>
+          </button>
+
+          {/* Mobile-style Settings Button */}
+          <button
+            type="button"
+            onClick={() => togglePanel('settings')}
+            className={`p-2 sm:px-3 sm:py-2 rounded-2xl border transition shrink-0 flex items-center gap-1 text-xs font-semibold ${
+              activePanel === 'settings'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                : dockBtnInactive
+            }`}
+            title="詳細設定"
+          >
+            <Settings className="w-4 h-4" />
+            <span className="hidden sm:inline">設定</span>
           </button>
         </div>
       </footer>
@@ -496,7 +1080,7 @@ export function App() {
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md animate-fade-in">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md">
           {toast}
         </div>
       )}

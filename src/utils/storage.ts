@@ -1,4 +1,5 @@
 import type {
+  AppPreferences,
   ArtworkItem,
   BrushSettings,
   PaperSettings,
@@ -8,17 +9,20 @@ import type {
 const DB_NAME = 'trace-ink-db';
 const DB_VERSION = 1;
 const STORE_ARTWORKS = 'artworks';
-const SETTINGS_KEY = 'trace-ink-settings-v1';
+const SETTINGS_KEY = 'trace-ink-settings-v2';
 
 export interface PersistedSettings {
   brush: BrushSettings;
   paper: PaperSettings;
   trace: TraceSettings;
+  prefs: AppPreferences;
 }
 
 export function loadPersistedSettings(): Partial<PersistedSettings> | null {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw =
+      localStorage.getItem(SETTINGS_KEY) ||
+      localStorage.getItem('trace-ink-settings-v1');
     if (!raw) return null;
     return JSON.parse(raw) as Partial<PersistedSettings>;
   } catch {
