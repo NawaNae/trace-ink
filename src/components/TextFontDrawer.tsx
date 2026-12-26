@@ -21,7 +21,6 @@ import { OPEN_SOURCE_FONTS } from '../data/fonts';
 import { TRACE_COLORS } from '../data/presets';
 import type {
   PaperSettings,
-  ScriptConversion,
   TraceMode,
   TraceSettings,
 } from '../types';
@@ -73,11 +72,7 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
     { id: 'free', label: '自由書寫', icon: <Sparkles className="w-3.5 h-3.5" /> },
   ];
 
-  const conversionOptions: { id: ScriptConversion; label: string }[] = [
-    { id: 'original', label: '原樣' },
-    { id: 'tw', label: '轉繁體' },
-    { id: 'cn', label: '轉簡體' },
-  ];
+  const isSimplified = trace.conversion === 'cn';
 
   const filteredClassics = CLASSIC_WORKS.filter(
     (w) => w.category === classicCategory
@@ -144,29 +139,50 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
       {/* TAB 1: Custom Text + OpenCC + Trace Styling */}
       {subTab === 'text' && (
         <div className="space-y-4">
-          {/* OpenCC Script Conversion */}
+          {/* OpenCC Script Conversion Toggle (繁 / 简) */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-stone-600 flex items-center gap-1.5">
-              <Languages className="w-3.5 h-3.5" /> 簡繁轉換
+              <Languages className="w-3.5 h-3.5" /> 簡繁切換
             </span>
-            <div className="flex gap-1 bg-stone-100 p-0.5 rounded-lg border border-stone-200">
-              {conversionOptions.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() =>
-                    onChangeTrace({ ...trace, conversion: opt.id })
-                  }
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
-                    trace.conversion === opt.id
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-500 hover:text-stone-800'
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isSimplified}
+              onClick={() =>
+                onChangeTrace({
+                  ...trace,
+                  conversion: isSimplified ? 'tw' : 'cn',
+                })
+              }
+              className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-stone-100 border border-stone-200 hover:border-stone-300 transition cursor-pointer"
+              title="切換繁體 / 簡體"
+            >
+              <span
+                className={`text-xs font-semibold transition ${
+                  !isSimplified ? 'text-stone-900' : 'text-stone-400'
+                }`}
+              >
+                繁
+              </span>
+              <span
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  isSimplified ? 'bg-amber-600' : 'bg-stone-800'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transform transition-transform ${
+                    isSimplified ? 'translate-x-4.5' : 'translate-x-1'
                   }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+                />
+              </span>
+              <span
+                className={`text-xs font-semibold transition ${
+                  isSimplified ? 'text-amber-700' : 'text-stone-400'
+                }`}
+              >
+                简
+              </span>
+            </button>
           </div>
 
           {/* Custom Textarea */}
