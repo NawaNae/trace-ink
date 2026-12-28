@@ -110,7 +110,7 @@ export function renderCompositeCanvas(
   inkCanvas.height = Math.round(height * scale);
   const inkCtx = inkCanvas.getContext('2d')!;
   inkCtx.scale(scale, scale);
-  replayStrokes(inkCtx, strokes, width, height, scrollX, scrollY);
+  replayStrokes(inkCtx, strokes, width, height, scrollX, scrollY, { paper });
 
   ctx.drawImage(inkCanvas, 0, 0, width, height);
 
@@ -131,7 +131,8 @@ function drawMappedCoupletStrokes(
   sourceRect: CoupletSheetRect,
   targetRect: CoupletSheetRect,
   sourceStageWidth: number,
-  sourceStageHeight: number
+  sourceStageHeight: number,
+  paper: PaperSettings
 ): void {
   if (strokes.length === 0) return;
 
@@ -143,7 +144,7 @@ function drawMappedCoupletStrokes(
   inkCanvas.height = offH * scale;
   const inkCtx = inkCanvas.getContext('2d')!;
   inkCtx.scale(scale, scale);
-  replayStrokes(inkCtx, strokes, offW, offH, 0, 0);
+  replayStrokes(inkCtx, strokes, offW, offH, 0, 0, { paper });
 
   // Map sourceRect -> targetRect
   const sx = targetRect.width / Math.max(1, sourceRect.width);
@@ -212,7 +213,7 @@ export function renderCoupletExportCanvas(
     inkCanvas.height = Math.round(height * scale);
     const inkCtx = inkCanvas.getContext('2d')!;
     inkCtx.scale(scale, scale);
-    replayStrokes(inkCtx, coupletStrokes[slot] ?? [], width, height, 0, 0);
+    replayStrokes(inkCtx, coupletStrokes[slot] ?? [], width, height, 0, 0, { paper });
     ctx.drawImage(inkCanvas, 0, 0, width, height);
 
     if (options.includeSeal) {
@@ -352,7 +353,8 @@ export function renderCoupletExportCanvas(
       srcRect,
       target,
       srcStage.width,
-      srcStage.height
+      srcStage.height,
+      paper
     );
   }
 

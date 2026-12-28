@@ -204,6 +204,10 @@ export interface StrokePoint {
   twist: number;
   time: number;
   pointerType: string;
+  /** Optional W3C PointerEvents Level 3 spherical altitude angle (radians, 0=flat, pi/2=upright) */
+  altitudeAngle?: number;
+  /** Optional W3C PointerEvents Level 3 spherical azimuth angle (radians, [0, 2*pi)) */
+  azimuthAngle?: number;
 }
 
 export interface StrokeRecord {

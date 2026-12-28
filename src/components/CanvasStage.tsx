@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  applyPigmentFinishPass,
   doesLassoHitStroke,
   doesSegmentHitStroke,
   extractPointerPoints,
+  extractSphericalTilt,
+  getStrokeCompositeAlpha,
+  hashStrokeId,
   replayStrokes,
   StrokeDrawer,
 } from '../engine/inkEngine';
 import {
   computeScrollTraceExtent,
+  getPaperGrainField,
   renderCoupletComposite,
   renderPaperComposite,
 } from '../engine/paperRenderer';
@@ -94,25 +99,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
+  const activeCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const liveMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [stylusBadge, setStylusBadge] = useState<{
-    active: boolean;
-    pressure: number;
-    tilt: number;
-    modeLabel?: string;
-  } | null>(null);
+  const [hasStylusSeen, setHasStylusSeen] = useState(false);
+  const stylusBadgeElRef = useRef<HTMLDivElement>(null);
+  const lastBadgeUpdateRef = useRef<number>(0);
+  const stylusBadgeActiveRef = useRef<boolean>(false);
+  const stylusBadgeModeRef = useRef<string | undefined>(undefined);
+  const stylusLastTelemetryRef = useRef<{ pressure: number; tilt: number }>({
+    pressure: 0,
+    tilt: 0,
+  });
 
   // Mutable refs for 120Hz+ zero-React-overhead drawing & gestures
   const activePointerId = useRef<number | null>(null);
   const activeTool = useRef<ActiveToolKind>('draw');
   const activeDrawer = useRef<StrokeDrawer | null>(null);
+  const activeStrokeId = useRef<string>('');
   const activePoints = useRef<StrokePoint[]>([]);
   const activeBrush = useRef<BrushSettings>(brush);
   const lastStrokeCountRef = useRef<number>(0);
   const lastStrokeIdsKeyRef = useRef<string>('');
   const lastScrollKeyRef = useRef<string>('0:0');
+  const lastPaperMaterialRef = useRef<string>(paper.material);
 
   const isCoupletMode = workspaceMode === 'couplet' && Boolean(couplet);
   const isScroll = !isCoupletMode && paper.layoutMode === 'scroll';
@@ -259,14 +271,91 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
   }, [redrawBackground]);
 
-  // Sync overlay canvas dimensions
+  // Sync active stroke & overlay canvas dimensions
   useEffect(() => {
-    const overlay = overlayCanvasRef.current;
-    if (!overlay || size.width === 0 || size.height === 0) return;
+    if (size.width === 0 || size.height === 0) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    overlay.width = Math.round(size.width * dpr);
-    overlay.height = Math.round(size.height * dpr);
+    const targetW = Math.round(size.width * dpr);
+    const targetH = Math.round(size.height * dpr);
+
+    const active = activeCanvasRef.current;
+    if (active && (active.width !== targetW || active.height !== targetH)) {
+      active.width = targetW;
+      active.height = targetH;
+    }
+    const overlay = overlayCanvasRef.current;
+    if (overlay && (overlay.width !== targetW || overlay.height !== targetH)) {
+      overlay.width = targetW;
+      overlay.height = targetH;
+    }
   }, [size.width, size.height]);
+
+  // Direct DOM-ref stylus telemetry updater (throttled ~15Hz, ZERO React re-renders during pen strokes)
+  const updateStylusBadgeDom = useCallback(
+    (
+      active: boolean,
+      pressure: number,
+      tiltDeg: number,
+      modeLabel?: string,
+      force = false
+    ) => {
+      if (!hasStylusSeen) {
+        setHasStylusSeen(true);
+      }
+      const now = performance.now();
+      if (!force && active === stylusBadgeActiveRef.current && now - lastBadgeUpdateRef.current < 65) {
+        return;
+      }
+      lastBadgeUpdateRef.current = now;
+      stylusBadgeActiveRef.current = active;
+      stylusBadgeModeRef.current = modeLabel;
+      stylusLastTelemetryRef.current = { pressure, tilt: tiltDeg };
+
+      const el = stylusBadgeElRef.current;
+      if (!el) return;
+      const prefix = modeLabel ? `${modeLabel} · ` : 'Stylus · ';
+      el.textContent = `${prefix}壓感 ${Math.round(clamp(pressure, 0, 1) * 100)}% · 傾角 ${Math.round(tiltDeg)}°`;
+      el.className = `pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-mono backdrop-blur-md border transition-opacity duration-300 ${
+        active
+          ? 'opacity-95 bg-stone-900/80 text-amber-100 border-amber-400/35'
+          : 'opacity-45 bg-stone-900/45 text-stone-200 border-white/10'
+      }`;
+    },
+    [hasStylusSeen]
+  );
+
+  // Sync badge text on first mount when hasStylusSeen flips true
+  useEffect(() => {
+    if (!hasStylusSeen) return;
+    const { pressure, tilt } = stylusLastTelemetryRef.current;
+    updateStylusBadgeDom(
+      stylusBadgeActiveRef.current,
+      pressure,
+      tilt,
+      stylusBadgeModeRef.current,
+      true
+    );
+  }, [hasStylusSeen, updateStylusBadgeDom]);
+
+  const clearActiveCanvas = useCallback(() => {
+    const active = activeCanvasRef.current;
+    if (active) {
+      const ctx = active.getContext('2d');
+      if (ctx) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, active.width, active.height);
+      }
+      active.style.opacity = '1';
+    }
+    const mask = liveMaskCanvasRef.current;
+    if (mask) {
+      const mCtx = mask.getContext('2d');
+      if (mCtx) {
+        mCtx.setTransform(1, 0, 0, 1, 0, 0);
+        mCtx.clearRect(0, 0, mask.width, mask.height);
+      }
+    }
+  }, []);
 
   const clearOverlay = useCallback(() => {
     const overlay = overlayCanvasRef.current;
@@ -301,7 +390,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      replayStrokes(ctx, list, size.width, size.height, effScrollX, effScrollY);
+      replayStrokes(ctx, list, size.width, size.height, effScrollX, effScrollY, {
+        paper,
+      });
       ctx.restore();
 
       if (!excludeIds || excludeIds.size === 0) {
@@ -311,12 +402,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             ? `${strokes[0].id}:${strokes[strokes.length - 1].id}:${strokes.length}`
             : '';
         lastScrollKeyRef.current = `${effScrollX}:${effScrollY}`;
+        lastPaperMaterialRef.current = paper.material;
       }
     },
-    [size.width, size.height, strokes, effScrollX, effScrollY]
+    [size.width, size.height, strokes, effScrollX, effScrollY, paper]
   );
 
-  // Replay if size changed, scroll changed, or strokes array changed (undo/redo/delete/page switch)
+  // Replay if size changed, scroll changed, paper material changed, or strokes array changed
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas || size.width === 0 || size.height === 0) return;
@@ -334,11 +426,27 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       resized ||
       strokes.length !== lastStrokeCountRef.current ||
       idsKey !== lastStrokeIdsKeyRef.current ||
-      scrollKey !== lastScrollKeyRef.current
+      scrollKey !== lastScrollKeyRef.current ||
+      paper.material !== lastPaperMaterialRef.current
     ) {
       redrawInkLayer();
     }
-  }, [size.width, size.height, strokes, effScrollX, effScrollY, redrawInkLayer]);
+  }, [size.width, size.height, strokes, effScrollX, effScrollY, paper.material, redrawInkLayer]);
+
+  // Abort any in-progress stroke/gesture cleanly if workspace mode, page, or couplet slot changes mid-stroke
+  useEffect(() => {
+    if (activePointerId.current === null && !activeDrawer.current) return;
+    activePointerId.current = null;
+    panStartRef.current = null;
+    activeDrawer.current = null;
+    activePoints.current = [];
+    activeStrokeId.current = '';
+    pendingDeleteIds.current = new Set();
+    lastEraserPos.current = null;
+    lassoPoints.current = [];
+    clearActiveCanvas();
+    clearOverlay();
+  }, [workspaceMode, pageIndex, couplet?.layout, couplet?.activePiece, clearActiveCanvas, clearOverlay]);
 
   // Repaint canvases when returning from background / bfcache on tablets (iPadOS / Android)
   useEffect(() => {
@@ -569,7 +677,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     e.stopPropagation();
     e.preventDefault();
     const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic or already-ended pointer IDs
+    }
 
     const startClient = axis === 'x' ? e.clientX : e.clientY;
     const trackLen = Math.max(80, (axis === 'x' ? size.width : size.height) - 48);
@@ -716,7 +828,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     // Track multi-touch pointers when viewport is unlocked for 2-finger pinch-zoom
     if (viewportUnlocked && e.pointerType === 'touch') {
       activePointersMap.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic or inactive pointer IDs
+      }
       e.preventDefault();
 
       if (activePointersMap.current.size === 2) {
@@ -741,7 +857,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (!resolved) return;
 
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic or inactive pointer IDs
+    }
 
     activePointerId.current = e.pointerId;
     activeTool.current = resolved.tool;
@@ -788,12 +908,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       }
       if (hitNew) redrawInkLayer(pendingDeleteIds.current);
       if (e.pointerType === 'pen') {
-        setStylusBadge({
-          active: true,
-          pressure: firstPt.pressure,
-          tilt: Math.round(Math.hypot(firstPt.tiltX, firstPt.tiltY)),
-          modeLabel: resolved.badgeLabel || '筆畫擦',
-        });
+        const tilt = extractSphericalTilt(firstPt);
+        updateStylusBadgeDom(
+          true,
+          firstPt.pressure,
+          tilt.tiltDegrees,
+          resolved.badgeLabel || '筆畫擦',
+          true
+        );
       }
       return;
     }
@@ -802,43 +924,148 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       lassoPoints.current = [{ x: firstPt.x, y: firstPt.y }];
       drawLassoOverlay(lassoPoints.current);
       if (e.pointerType === 'pen') {
-        setStylusBadge({
-          active: true,
-          pressure: firstPt.pressure,
-          tilt: Math.round(Math.hypot(firstPt.tiltX, firstPt.tiltY)),
-          modeLabel: resolved.badgeLabel || '圈選刪',
-        });
+        const tilt = extractSphericalTilt(firstPt);
+        updateStylusBadgeDom(
+          true,
+          firstPt.pressure,
+          tilt.tiltDegrees,
+          resolved.badgeLabel || '圈選刪',
+          true
+        );
       }
       return;
     }
 
     // Normal ink / pixel-eraser stroke
     activePoints.current = [...pts];
-    const seed = 1337 + strokes.length * 97;
-    const drawer = new StrokeDrawer(activeBrush.current, seed);
+    const strokeId = crypto.randomUUID();
+    activeStrokeId.current = strokeId;
+    const seed = hashStrokeId(strokeId);
+    const paperField = getPaperGrainField(paper.material);
+    const drawer = new StrokeDrawer(activeBrush.current, { seed, paperField });
     activeDrawer.current = drawer;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
-    drawer.begin(ctx, pts[0]);
-    for (let i = 1; i < pts.length; i++) {
-      drawer.move(ctx, pts[i]);
+    const isEraser = activeBrush.current.type === 'eraser';
+    const finish = activeBrush.current.finish ?? 'standard';
+    const needsFinishPass = !isEraser && (finish === 'metallic' || finish === 'glitter');
+
+    if (isEraser) {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
+      drawer.begin(ctx, pts[0]);
+      for (let i = 1; i < pts.length; i++) {
+        drawer.move(ctx, pts[i]);
+      }
+      ctx.restore();
+    } else {
+      const activeCanvas = activeCanvasRef.current;
+      if (!activeCanvas) return;
+      const targetW = Math.round(size.width * dpr);
+      const targetH = Math.round(size.height * dpr);
+      if (activeCanvas.width !== targetW || activeCanvas.height !== targetH) {
+        activeCanvas.width = targetW;
+        activeCanvas.height = targetH;
+      }
+
+      clearActiveCanvas();
+      activeCanvas.style.opacity = String(getStrokeCompositeAlpha(activeBrush.current));
+
+      let drawCanvas: HTMLCanvasElement = activeCanvas;
+      if (needsFinishPass) {
+        if (!liveMaskCanvasRef.current) {
+          liveMaskCanvasRef.current = document.createElement('canvas');
+        }
+        const mask = liveMaskCanvasRef.current;
+        if (mask.width !== targetW || mask.height !== targetH) {
+          mask.width = targetW;
+          mask.height = targetH;
+        }
+        drawCanvas = mask;
+      }
+
+      const drawCtx = drawCanvas.getContext('2d');
+      if (!drawCtx) return;
+      drawCtx.save();
+      drawCtx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
+      drawer.begin(drawCtx, pts[0]);
+      for (let i = 1; i < pts.length; i++) {
+        drawer.move(drawCtx, pts[i]);
+      }
+      drawCtx.restore();
+
+      if (needsFinishPass) {
+        syncMetallicActiveLayer(drawer, activeBrush.current, sp.x, sp.y, dpr);
+      }
     }
-    ctx.restore();
 
     if (e.pointerType === 'pen') {
       const last = pts[pts.length - 1];
-      setStylusBadge({
-        active: true,
-        pressure: last.pressure,
-        tilt: Math.round(Math.hypot(last.tiltX, last.tiltY)),
-        modeLabel: resolved.badgeLabel,
-      });
+      const tilt = extractSphericalTilt(last);
+      updateStylusBadgeDom(
+        true,
+        last.pressure,
+        tilt.tiltDegrees,
+        resolved.badgeLabel,
+        true
+      );
     }
+  };
+
+  /**
+   * Copies only the active stroke's tight dirty rect from liveMaskCanvas to activeCanvas
+   * and applies the world-space metallic/glitter `source-atop` shader (1:1 with replayStrokes).
+   */
+  const syncMetallicActiveLayer = (
+    drawer: StrokeDrawer,
+    strokeBrush: BrushSettings,
+    sx: number,
+    sy: number,
+    dpr: number
+  ) => {
+    const activeCanvas = activeCanvasRef.current;
+    const mask = liveMaskCanvasRef.current;
+    if (!activeCanvas || !mask) return;
+    const b = drawer.getBounds();
+    if (!b.valid) return;
+
+    const rawMinX = Math.max(sx, b.minX - 2);
+    const rawMinY = Math.max(sy, b.minY - 2);
+    const rawMaxX = Math.min(sx + size.width, b.maxX + 2);
+    const rawMaxY = Math.min(sy + size.height, b.maxY + 2);
+    if (rawMaxX <= rawMinX || rawMaxY <= rawMinY) return;
+
+    const boxMinX = Math.floor(rawMinX * dpr) / dpr;
+    const boxMinY = Math.floor(rawMinY * dpr) / dpr;
+    const boxMaxX = Math.ceil(rawMaxX * dpr) / dpr;
+    const boxMaxY = Math.ceil(rawMaxY * dpr) / dpr;
+
+    const vxPx = Math.max(0, Math.round((boxMinX - sx) * dpr));
+    const vyPx = Math.max(0, Math.round((boxMinY - sy) * dpr));
+    const vwPx = Math.min(activeCanvas.width - vxPx, Math.max(1, Math.round((boxMaxX - boxMinX) * dpr)));
+    const vhPx = Math.min(activeCanvas.height - vyPx, Math.max(1, Math.round((boxMaxY - boxMinY) * dpr)));
+    if (vwPx <= 0 || vhPx <= 0) return;
+
+    const aCtx = activeCanvas.getContext('2d');
+    if (!aCtx) return;
+
+    aCtx.save();
+    aCtx.setTransform(1, 0, 0, 1, 0, 0);
+    aCtx.clearRect(vxPx, vyPx, vwPx, vhPx);
+    aCtx.drawImage(mask, vxPx, vyPx, vwPx, vhPx, vxPx, vyPx, vwPx, vhPx);
+    aCtx.setTransform(dpr, 0, 0, dpr, -sx * dpr, -sy * dpr);
+    applyPigmentFinishPass(
+      aCtx,
+      strokeBrush,
+      getPaperGrainField(paper.material),
+      boxMinX,
+      boxMinY,
+      boxMaxX,
+      boxMaxY
+    );
+    aCtx.restore();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -944,25 +1171,41 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     if (!activeDrawer.current) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
 
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
+    const isEraser = activeBrush.current.type === 'eraser';
+    const finish = activeBrush.current.finish ?? 'standard';
+    const needsFinishPass = !isEraser && (finish === 'metallic' || finish === 'glitter');
+
+    const drawCanvas = isEraser
+      ? canvas
+      : needsFinishPass
+        ? liveMaskCanvasRef.current
+        : activeCanvasRef.current;
+    const drawCtx = drawCanvas?.getContext('2d');
+    if (!drawCtx) return;
+
+    drawCtx.save();
+    drawCtx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
     for (let i = 0; i < pts.length; i++) {
-      activeDrawer.current.move(ctx, pts[i]);
+      activeDrawer.current.move(drawCtx, pts[i]);
       activePoints.current.push(pts[i]);
     }
-    ctx.restore();
+    drawCtx.restore();
+
+    if (needsFinishPass) {
+      syncMetallicActiveLayer(activeDrawer.current, activeBrush.current, sp.x, sp.y, dpr);
+    }
 
     if (e.pointerType === 'pen') {
-      setStylusBadge((prev) => ({
-        active: true,
-        pressure: last.pressure,
-        tilt: Math.round(Math.hypot(last.tiltX, last.tiltY)),
-        modeLabel: prev?.modeLabel,
-      }));
+      const tilt = extractSphericalTilt(last);
+      updateStylusBadgeDom(
+        true,
+        last.pressure,
+        tilt.tiltDegrees,
+        stylusBadgeModeRef.current,
+        false
+      );
     }
   };
 
@@ -977,8 +1220,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     if (activePointerId.current !== e.pointerId) return;
 
-    if (canvas && canvas.hasPointerCapture(e.pointerId)) {
-      canvas.releasePointerCapture(e.pointerId);
+    if (canvas) {
+      try {
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore already-released or synthetic pointer IDs
+      }
     }
 
     const tool = activeTool.current;
@@ -1006,13 +1255,88 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         }
       }
     } else if (tool === 'draw') {
+      const drawer = activeDrawer.current;
       const committedPoints = activePoints.current;
       const committedBrush = activeBrush.current;
+      const nextId = activeStrokeId.current || crypto.randomUUID();
       activeDrawer.current = null;
       activePoints.current = [];
+      activeStrokeId.current = '';
+
+      if (drawer && canvas) {
+        const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+        const sp = scrollPosRef.current;
+        const isEraser = committedBrush.type === 'eraser';
+        const finish = committedBrush.finish ?? 'standard';
+        const needsFinishPass = !isEraser && (finish === 'metallic' || finish === 'glitter');
+
+        if (isEraser) {
+          const inkCtx = canvas.getContext('2d');
+          if (inkCtx) {
+            inkCtx.save();
+            inkCtx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
+            drawer.end(inkCtx);
+            inkCtx.restore();
+          }
+        } else {
+          const activeCanvas = activeCanvasRef.current;
+          const targetCanvas = needsFinishPass ? liveMaskCanvasRef.current : activeCanvas;
+          const tCtx = targetCanvas?.getContext('2d');
+          if (tCtx) {
+            tCtx.save();
+            tCtx.setTransform(dpr, 0, 0, dpr, -sp.x * dpr, -sp.y * dpr);
+            drawer.end(tCtx);
+            tCtx.restore();
+          }
+
+          if (needsFinishPass) {
+            syncMetallicActiveLayer(drawer, committedBrush, sp.x, sp.y, dpr);
+          }
+
+          // Composite the completed active stroke once onto inkCanvasRef inside its dirty rect
+          const inkCtx = canvas.getContext('2d');
+          const b = drawer.getBounds();
+          if (inkCtx && activeCanvas && b.valid) {
+            const rawMinX = Math.max(sp.x, b.minX - 2);
+            const rawMinY = Math.max(sp.y, b.minY - 2);
+            const rawMaxX = Math.min(sp.x + size.width, b.maxX + 2);
+            const rawMaxY = Math.min(sp.y + size.height, b.maxY + 2);
+            if (rawMaxX > rawMinX && rawMaxY > rawMinY) {
+              const vxPx = Math.max(0, Math.floor((rawMinX - sp.x) * dpr));
+              const vyPx = Math.max(0, Math.floor((rawMinY - sp.y) * dpr));
+              const vwPx = Math.min(
+                activeCanvas.width - vxPx,
+                Math.max(1, Math.ceil((rawMaxX - sp.x) * dpr) - vxPx)
+              );
+              const vhPx = Math.min(
+                activeCanvas.height - vyPx,
+                Math.max(1, Math.ceil((rawMaxY - sp.y) * dpr) - vyPx)
+              );
+              if (vwPx > 0 && vhPx > 0) {
+                inkCtx.save();
+                inkCtx.setTransform(1, 0, 0, 1, 0, 0);
+                inkCtx.globalCompositeOperation = 'source-over';
+                inkCtx.globalAlpha = getStrokeCompositeAlpha(committedBrush);
+                inkCtx.drawImage(
+                  activeCanvas,
+                  vxPx,
+                  vyPx,
+                  vwPx,
+                  vhPx,
+                  vxPx,
+                  vyPx,
+                  vwPx,
+                  vhPx
+                );
+                inkCtx.restore();
+              }
+            }
+          }
+          clearActiveCanvas();
+        }
+      }
 
       if (committedPoints.length > 0) {
-        const nextId = crypto.randomUUID();
         lastStrokeCountRef.current = strokes.length + 1;
         lastStrokeIdsKeyRef.current =
           strokes.length > 0
@@ -1026,8 +1350,64 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       }
     }
 
-    if (stylusBadge?.active) {
-      setStylusBadge((prev) => (prev ? { ...prev, active: false } : null));
+    if (stylusBadgeActiveRef.current) {
+      const { pressure, tilt } = stylusLastTelemetryRef.current;
+      updateStylusBadgeDom(false, pressure, tilt, stylusBadgeModeRef.current, true);
+    }
+  };
+
+  /**
+   * Aborts an OS-cancelled touch/pen gesture (e.g. palm rejection or system swipe)
+   * without committing stray marks or leaving partial active-canvas artifacts.
+   */
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = inkCanvasRef.current;
+    if (activePointersMap.current.has(e.pointerId)) {
+      activePointersMap.current.delete(e.pointerId);
+      if (activePointersMap.current.size < 2) {
+        pinchStartRef.current = null;
+      }
+    }
+
+    if (activePointerId.current !== e.pointerId) return;
+
+    if (canvas) {
+      try {
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore already-released or synthetic pointer IDs
+      }
+    }
+
+    const tool = activeTool.current;
+    const wasPixelEraser = tool === 'draw' && activeBrush.current.type === 'eraser';
+    activePointerId.current = null;
+    panStartRef.current = null;
+    activeDrawer.current = null;
+    activePoints.current = [];
+    activeStrokeId.current = '';
+
+    if (tool === 'strokeEraser') {
+      clearOverlay();
+      lastEraserPos.current = null;
+      const hadPending = pendingDeleteIds.current.size > 0;
+      pendingDeleteIds.current = new Set();
+      if (hadPending) redrawInkLayer();
+    } else if (tool === 'lassoEraser') {
+      clearOverlay();
+      lassoPoints.current = [];
+    } else if (tool === 'draw') {
+      clearActiveCanvas();
+      if (wasPixelEraser) {
+        redrawInkLayer();
+      }
+    }
+
+    if (stylusBadgeActiveRef.current) {
+      const { pressure, tilt } = stylusLastTelemetryRef.current;
+      updateStylusBadgeDom(false, pressure, tilt, stylusBadgeModeRef.current, true);
     }
   };
 
@@ -1096,7 +1476,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishStroke}
-          onPointerCancel={finishStroke}
+          onPointerCancel={handlePointerCancel}
+        />
+        <canvas
+          ref={activeCanvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none"
         />
         <canvas
           ref={overlayCanvasRef}
@@ -1138,18 +1522,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         </div>
       )}
 
-      {/* Live stylus telemetry indicator */}
-      {stylusBadge && (
+      {/* Live stylus telemetry indicator (updated via DOM ref to avoid 120Hz React re-renders) */}
+      {hasStylusSeen && (
         <div
-          className={`pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-mono backdrop-blur-md border transition-opacity duration-300 ${
-            stylusBadge.active
-              ? 'opacity-95 bg-stone-900/80 text-amber-100 border-amber-400/35'
-              : 'opacity-45 bg-stone-900/45 text-stone-200 border-white/10'
-          }`}
-        >
-          {stylusBadge.modeLabel ? `${stylusBadge.modeLabel} · ` : 'Stylus · '}
-          壓感 {Math.round(stylusBadge.pressure * 100)}% · 傾角 {stylusBadge.tilt}°
-        </div>
+          ref={stylusBadgeElRef}
+          className="pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-mono backdrop-blur-md border transition-opacity duration-300 opacity-45 bg-stone-900/45 text-stone-200 border-white/10"
+        />
       )}
     </div>
   );

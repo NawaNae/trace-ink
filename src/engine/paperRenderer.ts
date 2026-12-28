@@ -8,6 +8,13 @@ import type {
   TraceSettings,
 } from '../types';
 
+export {
+  getPaperGrainField,
+  samplePaperHeight,
+  samplePaperHeightFast,
+  type PaperGrainField,
+} from './paperGrain';
+
 const textureCache = new Map<PaperMaterial, HTMLCanvasElement>();
 let customBgImageEl: HTMLImageElement | null = null;
 
