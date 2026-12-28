@@ -2,7 +2,9 @@ import type {
   AppPreferences,
   BrushSettings,
   BrushType,
+  CoupletSettings,
   GridType,
+  InkFinish,
   PaperMaterial,
   PaperSettings,
   TraceSettings,
@@ -21,13 +23,33 @@ export interface BrushPresetMeta {
 
 export const BRUSH_PRESETS: BrushPresetMeta[] = [
   {
-    type: 'fude',
-    label: '軟毫毛筆',
-    shortLabel: '毛筆',
-    description: '高壓感、提按變化大、高速飛白與慢速暈墨',
-    defaultSize: 10,
+    type: 'xiaoKai',
+    label: '小楷毛筆',
+    shortLabel: '小楷',
+    description: '緊實狼毫細鋒、提按俐落，適合小字抄經與精細筆畫',
+    defaultSize: 6,
+    defaultPressure: 1.15,
+    defaultHardness: 0.48,
+    defaultOpacity: 0.97,
+  },
+  {
+    type: 'zhongKai',
+    label: '中楷毛筆',
+    shortLabel: '中楷',
+    description: '經典軟毫筆腹、筆毫分絲自然，兼顧溫潤與飛白',
+    defaultSize: 13,
     defaultPressure: 1.25,
-    defaultHardness: 0.22,
+    defaultHardness: 0.28,
+    defaultOpacity: 0.96,
+  },
+  {
+    type: 'daKai',
+    label: '大楷毛筆',
+    shortLabel: '大楷',
+    description: '豐厚羊毫大筆腹、散毫飛白張力強，揮毫春聯榜書首選',
+    defaultSize: 26,
+    defaultPressure: 1.35,
+    defaultHardness: 0.18,
     defaultOpacity: 0.96,
   },
   {
@@ -35,8 +57,8 @@ export const BRUSH_PRESETS: BrushPresetMeta[] = [
     label: '兼毫毛筆',
     shortLabel: '兼毫',
     description: '剛柔並濟、回鋒彈性佳，適合楷書與行書臨摹',
-    defaultSize: 8,
-    defaultPressure: 1.1,
+    defaultSize: 10,
+    defaultPressure: 1.12,
     defaultHardness: 0.42,
     defaultOpacity: 0.97,
   },
@@ -147,7 +169,68 @@ export interface InkColorPreset {
   hex: string;
   /** 'dark' inks are high-contrast on light paper; 'light' inks are high-contrast on dark paper */
   tone: 'dark' | 'light';
+  /** Optional pigment finish for metallic lacquer or glitter sparkle inks */
+  finish?: InkFinish;
+  /** Preview swatch gradient for metallic/glitter pills */
+  swatchGradient?: string;
 }
+
+/** Metallic & Glitter pigments (金漆、銀漆、金蔥、銀蔥等) */
+export const METALLIC_INK_COLORS: InkColorPreset[] = [
+  {
+    name: '泥金金屬漆',
+    hex: '#d4a238',
+    tone: 'light',
+    finish: 'metallic',
+    swatchGradient: 'linear-gradient(135deg, #8b6214 0%, #f7dc79 45%, #c59128 100%)',
+  },
+  {
+    name: '流光金蔥',
+    hex: '#e0b23d',
+    tone: 'light',
+    finish: 'glitter',
+    swatchGradient:
+      'radial-gradient(circle at 30% 30%, #fffbe6 0%, #f5d061 32%, #b07c18 100%)',
+  },
+  {
+    name: '月銀金屬漆',
+    hex: '#cfd6e0',
+    tone: 'light',
+    finish: 'metallic',
+    swatchGradient: 'linear-gradient(135deg, #6e7887 0%, #ffffff 48%, #9aa4b2 100%)',
+  },
+  {
+    name: '星塵銀蔥',
+    hex: '#d8dfe8',
+    tone: 'light',
+    finish: 'glitter',
+    swatchGradient:
+      'radial-gradient(circle at 30% 30%, #ffffff 0%, #dce3ec 36%, #7d8796 100%)',
+  },
+  {
+    name: '古銅金屬漆',
+    hex: '#c47d47',
+    tone: 'light',
+    finish: 'metallic',
+    swatchGradient: 'linear-gradient(135deg, #6e3b18 0%, #f2bd91 48%, #9e5c2b 100%)',
+  },
+  {
+    name: '玫瑰金蔥',
+    hex: '#e29992',
+    tone: 'light',
+    finish: 'glitter',
+    swatchGradient:
+      'radial-gradient(circle at 32% 28%, #fff1f0 0%, #f0b1aa 40%, #99534d 100%)',
+  },
+  {
+    name: '玄金閃墨',
+    hex: '#1c1917',
+    tone: 'dark',
+    finish: 'glitter',
+    swatchGradient:
+      'radial-gradient(circle at 30% 30%, #f5d061 0%, #3b3124 34%, #09090b 100%)',
+  },
+];
 
 /** Dark inks designed for light paper (with multiple rich black / ink shades) */
 export const DARK_INK_COLORS: InkColorPreset[] = [
@@ -181,6 +264,7 @@ export const LIGHT_INK_COLORS: InkColorPreset[] = [
 export const INK_COLORS: InkColorPreset[] = [
   ...DARK_INK_COLORS,
   ...LIGHT_INK_COLORS,
+  ...METALLIC_INK_COLORS,
 ];
 
 export const TRACE_COLORS: InkColorPreset[] = [
@@ -198,6 +282,10 @@ export interface PaperMaterialMeta {
   baseColor: string;
   defaultGridColor: string;
   isDark: boolean;
+  /** Spring couplet red paper family */
+  isCoupletPaper?: boolean;
+  /** Supports adjustable gold-flake particle size */
+  hasGoldFlakes?: boolean;
 }
 
 export const PAPER_MATERIALS: PaperMaterialMeta[] = [
@@ -228,6 +316,7 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     baseColor: '#f5ecd7',
     defaultGridColor: '#b84a39',
     isDark: false,
+    hasGoldFlakes: true,
   },
   {
     id: 'white',
@@ -251,11 +340,46 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     isDark: false,
   },
   {
+    id: 'coupletRed',
+    label: '一般紅春聯',
+    baseColor: '#b8201e',
+    defaultGridColor: '#f3cf7a',
+    isDark: false,
+    isCoupletPaper: true,
+  },
+  {
+    id: 'coupletGoldRed',
+    label: '萬年紅灑金',
+    baseColor: '#a61b19',
+    defaultGridColor: '#f3cf7a',
+    isDark: false,
+    isCoupletPaper: true,
+    hasGoldFlakes: true,
+  },
+  {
+    id: 'coupletCloudRed',
+    label: '雲龍紅宣',
+    baseColor: '#9c1b1d',
+    defaultGridColor: '#f3cf7a',
+    isDark: false,
+    isCoupletPaper: true,
+  },
+  {
+    id: 'coupletWineRed',
+    label: '宮廷朱紅金',
+    baseColor: '#7d151a',
+    defaultGridColor: '#e6be68',
+    isDark: true,
+    isCoupletPaper: true,
+    hasGoldFlakes: true,
+  },
+  {
     id: 'darkSlate',
     label: '玄黑描金',
     baseColor: '#1b1d21',
     defaultGridColor: '#a6894b',
     isDark: true,
+    hasGoldFlakes: true,
   },
   {
     id: 'obsidian',
@@ -279,6 +403,10 @@ export const PAPER_MATERIALS: PaperMaterialMeta[] = [
     isDark: true,
   },
 ];
+
+export function paperHasGoldFlakes(material: PaperMaterial): boolean {
+  return Boolean(PAPER_MATERIALS.find((m) => m.id === material)?.hasGoldFlakes);
+}
 
 export function isPaperDark(material: PaperMaterial, customBgColor?: string): boolean {
   if (material === 'custom') {
@@ -318,12 +446,13 @@ export const GRID_TYPES: GridMeta[] = [
 ];
 
 export const DEFAULT_BRUSH: BrushSettings = {
-  type: 'fude',
+  type: 'zhongKai',
   color: '#1c1917',
-  size: 10,
+  finish: 'standard',
+  size: 13,
   pressureStrength: 1.25,
   opacity: 0.96,
-  hardness: 0.22,
+  hardness: 0.28,
   palmRejection: false,
   eraserMode: 'stroke',
 };
@@ -342,7 +471,66 @@ export const DEFAULT_PAPER: PaperSettings = {
   customBgColor: '#f6f1e5',
   hasCustomBgImage: false,
   customBgImageOpacity: 1,
+  goldFlakeScale: 1.0,
 };
+
+export const DEFAULT_COUPLET: CoupletSettings = {
+  layout: 'diamond',
+  activePiece: 'right',
+  diamondRotated: true,
+  verticalCharCount: 7,
+  horizontalCharCount: 4,
+  horizontalOrder: 'rtl',
+  showBorder: true,
+  showGuide: false,
+  showTrace: true,
+  diamondText: '福',
+  rightText: '天增歲月人增壽',
+  leftText: '春滿乾坤福滿門',
+  topText: '迎春接福',
+};
+
+export const COUPLET_DIAMOND_PRESETS = ['福', '春', '滿', '吉', '旺', '壽', '祿', '喜'];
+
+export interface CoupletSetPreset {
+  name: string;
+  right: string;
+  left: string;
+  top: string;
+}
+
+export const COUPLET_SET_PRESETS: CoupletSetPreset[] = [
+  {
+    name: '迎春經典',
+    right: '天增歲月人增壽',
+    left: '春滿乾坤福滿門',
+    top: '迎春接福',
+  },
+  {
+    name: '爆竹辭歲',
+    right: '爆竹一聲除舊歲',
+    left: '桃符萬戶更新春',
+    top: '萬象更新',
+  },
+  {
+    name: '平安吉祥',
+    right: '一帆風順年年好',
+    left: '萬事如意步步高',
+    top: '吉星高照',
+  },
+  {
+    name: '五言雅聯',
+    right: '春風迎新歲',
+    left: '瑞雪兆豐年',
+    top: '喜氣盈門',
+  },
+  {
+    name: '四言簡聯',
+    right: '出入平安',
+    left: '吉祥如意',
+    top: '恭賀新禧',
+  },
+];
 
 export const DEFAULT_TRACE: TraceSettings = {
   mode: 'overlay',

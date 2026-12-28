@@ -1,4 +1,7 @@
 export type BrushType =
+  | 'xiaoKai'
+  | 'zhongKai'
+  | 'daKai'
   | 'fude'
   | 'jianhao'
   | 'fountain'
@@ -11,6 +14,8 @@ export type BrushType =
   | 'marker'
   | 'watercolor'
   | 'eraser';
+
+export type InkFinish = 'standard' | 'metallic' | 'glitter';
 
 export type EraserMode = 'stroke' | 'lasso' | 'pixel';
 
@@ -29,6 +34,8 @@ export type WheelBehavior = 'scroll' | 'page' | 'zoom';
 export interface BrushSettings {
   type: BrushType;
   color: string;
+  /** Pigment finish: standard ink, metallic lacquer (金漆/銀漆), or glitter sparkle (金蔥/銀蔥) */
+  finish?: InkFinish;
   size: number;
   /** 0 = flat/no pressure, 1 = standard, 2 = ultra-sensitive */
   pressureStrength: number;
@@ -47,6 +54,10 @@ export type PaperMaterial =
   | 'antiqueXuan'
   | 'cloudPaper'
   | 'goldXuan'
+  | 'coupletRed'
+  | 'coupletGoldRed'
+  | 'coupletCloudRed'
+  | 'coupletWineRed'
   | 'white'
   | 'ivory'
   | 'kraft'
@@ -94,6 +105,52 @@ export interface PaperSettings {
   hasCustomBgImage?: boolean;
   /** Opacity of custom background image (0.1 - 1.0) */
   customBgImageOpacity?: number;
+  /** Scale multiplier for gold dust/flakes on flecked papers (0.5 - 1.6, default 1.0) */
+  goldFlakeScale?: number;
+}
+
+export type WorkspaceMode = 'practice' | 'couplet';
+export type CoupletLayout = 'diamond' | 'set';
+export type CoupletPiece = 'right' | 'left' | 'top';
+export type CoupletSlot = 'diamond' | CoupletPiece;
+
+export interface CoupletSettings {
+  layout: CoupletLayout;
+  activePiece: CoupletPiece;
+  /** 45-degree diamond orientation for 1-character 斗方 (default true) */
+  diamondRotated: boolean;
+  /** Number of characters per vertical strip (上聯/下聯), typically 4, 5, or 7 */
+  verticalCharCount: number;
+  /** Number of characters on horizontal banner (橫批), typically 4 or 5 */
+  horizontalCharCount: number;
+  /** Horizontal reading order for 橫批 ('rtl' traditional or 'ltr') */
+  horizontalOrder: HorizontalOrder;
+  /** Show subtle decorative gold inner frame border */
+  showBorder: boolean;
+  /** Show faint alignment guide lines (default false = 無格子) */
+  showGuide: boolean;
+  /** Show faint reference trace characters */
+  showTrace: boolean;
+  /** Text for 1-char diamond 斗方 */
+  diamondText: string;
+  /** Text for 上聯 (right vertical strip) */
+  rightText: string;
+  /** Text for 下聯 (left vertical strip) */
+  leftText: string;
+  /** Text for 橫批 (top horizontal banner) */
+  topText: string;
+}
+
+export interface CoupletSheetRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** For rotated diamond, the side length of the square before 45° rotation */
+  side?: number;
+  centerX: number;
+  centerY: number;
+  rotated: boolean;
 }
 
 export type TraceMode = 'overlay' | 'split' | 'free';
@@ -175,4 +232,6 @@ export interface ExportOptions {
   includeTrace: boolean;
   includeSeal: boolean;
   sealText: string;
+  /** In couplet set mode, export the full 3-piece assembled door view vs only active strip */
+  coupletExportFullSet?: boolean;
 }

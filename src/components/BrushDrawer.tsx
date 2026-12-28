@@ -4,8 +4,9 @@ import {
   BRUSH_PRESETS,
   DARK_INK_COLORS,
   LIGHT_INK_COLORS,
+  METALLIC_INK_COLORS,
 } from '../data/presets';
-import type { BrushSettings, BrushType, EraserMode } from '../types';
+import type { BrushSettings, BrushType, EraserMode, InkFinish } from '../types';
 
 interface BrushDrawerProps {
   brush: BrushSettings;
@@ -136,12 +137,16 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {primaryInks.map((c) => {
-              const selected = brush.color.toLowerCase() === c.hex.toLowerCase();
+              const selected =
+                brush.color.toLowerCase() === c.hex.toLowerCase() &&
+                (brush.finish ?? 'standard') === 'standard';
               return (
                 <button
                   key={c.hex}
                   type="button"
-                  onClick={() => onChange({ ...brush, color: c.hex })}
+                  onClick={() =>
+                    onChange({ ...brush, color: c.hex, finish: 'standard' })
+                  }
                   title={c.name}
                   className={`w-8 h-8 rounded-full border-2 transition-transform ${
                     selected
@@ -167,6 +172,74 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
             </label>
           </div>
 
+          {/* Metallic & Glitter Pigments (金漆 / 銀漆 / 金蔥 / 銀蔥) */}
+          <div className="pt-2.5 border-t border-stone-200/80 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" /> 金屬漆 · 金蔥銀蔥
+              </span>
+              <div className="flex items-center gap-1 bg-stone-100 p-0.5 rounded-lg border border-stone-200">
+                {(
+                  [
+                    { id: 'standard', label: '一般' },
+                    { id: 'metallic', label: '金屬漆' },
+                    { id: 'glitter', label: '閃亮蔥' },
+                  ] as { id: InkFinish; label: string }[]
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onChange({ ...brush, finish: f.id })}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition ${
+                      (brush.finish ?? 'standard') === f.id
+                        ? 'bg-stone-900 text-amber-100 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {METALLIC_INK_COLORS.map((c) => {
+                const selected =
+                  brush.color.toLowerCase() === c.hex.toLowerCase() &&
+                  (brush.finish ?? 'standard') === (c.finish ?? 'metallic');
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...brush,
+                        color: c.hex,
+                        finish: c.finish ?? 'metallic',
+                      })
+                    }
+                    title={c.name}
+                    aria-label={c.name}
+                    className={`relative w-8 h-8 rounded-full border-2 transition-transform ${
+                      selected
+                        ? 'border-amber-600 scale-110 ring-2 ring-amber-400/50'
+                        : 'border-stone-300 hover:scale-105'
+                    }`}
+                    style={{
+                      background: c.swatchGradient || c.hex,
+                    }}
+                  >
+                    {c.finish === 'glitter' && (
+                      <span className="pointer-events-none absolute -top-0.5 -right-0.5 text-[9px] leading-none text-amber-200 drop-shadow">
+                        ✦
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {showOtherTone && (
             <div className="pt-2 border-t border-stone-200/80">
               <span className="block text-[11px] text-stone-400 mb-1.5">
@@ -175,12 +248,15 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 {secondaryInks.map((c) => {
                   const selected =
-                    brush.color.toLowerCase() === c.hex.toLowerCase();
+                    brush.color.toLowerCase() === c.hex.toLowerCase() &&
+                    (brush.finish ?? 'standard') === 'standard';
                   return (
                     <button
                       key={c.hex}
                       type="button"
-                      onClick={() => onChange({ ...brush, color: c.hex })}
+                      onClick={() =>
+                        onChange({ ...brush, color: c.hex, finish: 'standard' })
+                      }
                       title={c.name}
                       className={`w-7 h-7 rounded-full border-2 transition-transform ${
                         selected

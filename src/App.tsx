@@ -16,8 +16,10 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  ScrollText,
   Settings,
   Share2,
+  Sparkles,
   Undo2,
   X,
   ZoomIn,
@@ -25,6 +27,7 @@ import {
 } from 'lucide-react';
 import { BrushDrawer } from './components/BrushDrawer';
 import { CanvasStage, type ViewportState } from './components/CanvasStage';
+import { CoupletDrawer } from './components/CoupletDrawer';
 import { GalleryShareModal } from './components/GalleryShareModal';
 import { PaperDrawer } from './components/PaperDrawer';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -33,6 +36,7 @@ import { TextFontDrawer } from './components/TextFontDrawer';
 import {
   BRUSH_PRESETS,
   DEFAULT_BRUSH,
+  DEFAULT_COUPLET,
   DEFAULT_PAPER,
   DEFAULT_PREFS,
   DEFAULT_TRACE,
@@ -54,6 +58,9 @@ import type {
   ArtworkItem,
   BrushSettings,
   BrushType,
+  CoupletPiece,
+  CoupletSettings,
+  CoupletSlot,
   CustomFontRecord,
   EraserMode,
   ExportOptions,
@@ -61,9 +68,14 @@ import type {
   PaperSettings,
   StrokeRecord,
   TraceSettings,
+  WorkspaceMode,
 } from './types';
 import { convertScript } from './utils/converter';
-import { createThumbnail, renderCompositeCanvas } from './utils/exportArtwork';
+import {
+  createThumbnail,
+  renderCompositeCanvas,
+  renderCoupletExportCanvas,
+} from './utils/exportArtwork';
 import {
   clearCustomBgImage,
   deleteArtwork,
@@ -78,7 +90,7 @@ import {
   savePersistedSettings,
 } from './utils/storage';
 
-type ActivePanel = 'brush' | 'paper' | 'text' | 'settings' | null;
+type ActivePanel = 'brush' | 'paper' | 'text' | 'couplet' | 'settings' | null;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -146,6 +158,47 @@ export function App() {
     return saved;
   });
 
+  // Workspace Mode (臨摹練字 vs 寫春聯模式) & Spring Couplet State
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(
+    () => initialSettings?.workspaceMode ?? 'practice'
+  );
+  const [couplet, setCouplet] = useState<CoupletSettings>(() => ({
+    ...DEFAULT_COUPLET,
+    ...initialSettings?.couplet,
+  }));
+
+  // Per-slot Spring Couplet strokes & undo/redo
+  const [coupletStrokes, setCoupletStrokes] = useState<
+    Record<CoupletSlot, StrokeRecord[]>
+  >({
+    diamond: [],
+    right: [],
+    left: [],
+    top: [],
+  });
+  const [coupletUndo, setCoupletUndo] = useState<
+    Record<CoupletSlot, StrokeRecord[][]>
+  >({
+    diamond: [],
+    right: [],
+    left: [],
+    top: [],
+  });
+  const [coupletRedo, setCoupletRedo] = useState<
+    Record<CoupletSlot, StrokeRecord[][]>
+  >({
+    diamond: [],
+    right: [],
+    left: [],
+    top: [],
+  });
+  const [coupletStageSizes, setCoupletStageSizes] = useState<
+    Partial<Record<CoupletSlot, { width: number; height: number }>>
+  >({});
+
+  const activeCoupletSlot: CoupletSlot =
+    couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+
   // Multi-page stroke storage + per-page snapshot undo/redo
   const [pageIndex, setPageIndex] = useState<number>(0);
   const [manualPageCount, setManualPageCount] = useState<number>(1);
@@ -200,7 +253,7 @@ export function App() {
   }, []);
 
   const lastDrawingBrushRef = useRef<BrushType>(
-    brush.type === 'eraser' ? 'fude' : brush.type
+    brush.type === 'eraser' ? 'zhongKai' : brush.type
   );
   useEffect(() => {
     if (brush.type !== 'eraser') {
@@ -217,8 +270,32 @@ export function App() {
 
   // Persist settings automatically
   useEffect(() => {
-    savePersistedSettings({ brush, paper, trace, prefs });
-  }, [brush, paper, trace, prefs]);
+    savePersistedSettings({ brush, paper, trace, prefs, couplet, workspaceMode });
+  }, [brush, paper, trace, prefs, couplet, workspaceMode]);
+
+  const handleSwitchWorkspaceMode = useCallback(
+    (nextMode: WorkspaceMode) => {
+      if (nextMode === workspaceMode) return;
+      setWorkspaceMode(nextMode);
+      setViewport(DEFAULT_VIEWPORT);
+      setActivePanel(null);
+      if (nextMode === 'couplet') {
+        const currentMeta = PAPER_MATERIALS.find((m) => m.id === paper.material);
+        if (!currentMeta?.isCoupletPaper && paper.material !== 'custom') {
+          setPaper((p) => ({
+            ...p,
+            material: 'coupletGoldRed',
+            gridType: 'none',
+            gridColor: '#f3cf7a',
+          }));
+        }
+        showToast('已進入寫春聯模式（共用所有紙張與自訂背景）');
+      } else {
+        showToast('已返回臨摹練字模式');
+      }
+    },
+    [workspaceMode, paper.material, showToast]
+  );
 
   // Load saved artworks, custom fonts, and custom background image from IndexedDB
   useEffect(() => {
@@ -554,15 +631,41 @@ export function App() {
 
   const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
 
+  const isCoupletMode = workspaceMode === 'couplet';
+
   const currentStrokes = useMemo(
-    () => pagesStrokes[safePageIndex] ?? [],
-    [pagesStrokes, safePageIndex]
+    () =>
+      isCoupletMode
+        ? coupletStrokes[activeCoupletSlot] ?? []
+        : pagesStrokes[safePageIndex] ?? [],
+    [isCoupletMode, coupletStrokes, activeCoupletSlot, pagesStrokes, safePageIndex]
   );
-  const currentUndoStack = undoHistory[safePageIndex] ?? [];
-  const currentRedoStack = redoHistory[safePageIndex] ?? [];
+  const currentUndoStack = isCoupletMode
+    ? coupletUndo[activeCoupletSlot] ?? []
+    : undoHistory[safePageIndex] ?? [];
+  const currentRedoStack = isCoupletMode
+    ? coupletRedo[activeCoupletSlot] ?? []
+    : redoHistory[safePageIndex] ?? [];
 
   const handleCommitStroke = useCallback(
     (stroke: StrokeRecord) => {
+      if (isCoupletMode) {
+        setCoupletStageSizes((prev) => ({
+          ...prev,
+          [activeCoupletSlot]: { width: stageSize.width, height: stageSize.height },
+        }));
+        setCoupletStrokes((prev) => {
+          const cur = prev[activeCoupletSlot] ?? [];
+          setCoupletUndo((u) => ({
+            ...u,
+            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
+          }));
+          setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
+          return { ...prev, [activeCoupletSlot]: [...cur, stroke] };
+        });
+        return;
+      }
+
       setPagesStrokes((prev) => {
         const cur = prev[pageIndex] ?? [];
         setUndoHistory((u) => ({
@@ -573,13 +676,28 @@ export function App() {
         return { ...prev, [pageIndex]: [...cur, stroke] };
       });
     },
-    [pageIndex]
+    [isCoupletMode, activeCoupletSlot, stageSize.width, stageSize.height, pageIndex]
   );
 
   const handleDeleteStrokes = useCallback(
     (ids: string[]) => {
       if (ids.length === 0) return;
       const idSet = new Set(ids);
+      if (isCoupletMode) {
+        setCoupletStrokes((prev) => {
+          const cur = prev[activeCoupletSlot] ?? [];
+          const next = cur.filter((s) => !idSet.has(s.id));
+          if (next.length === cur.length) return prev;
+          setCoupletUndo((u) => ({
+            ...u,
+            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
+          }));
+          setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
+          return { ...prev, [activeCoupletSlot]: next };
+        });
+        return;
+      }
+
       setPagesStrokes((prev) => {
         const cur = prev[pageIndex] ?? [];
         const next = cur.filter((s) => !idSet.has(s.id));
@@ -592,10 +710,28 @@ export function App() {
         return { ...prev, [pageIndex]: next };
       });
     },
-    [pageIndex]
+    [isCoupletMode, activeCoupletSlot, pageIndex]
   );
 
   const handleUndo = useCallback(() => {
+    if (isCoupletMode) {
+      setCoupletUndo((u) => {
+        const stack = u[activeCoupletSlot] ?? [];
+        if (stack.length === 0) return u;
+        const previous = stack[stack.length - 1];
+        setCoupletStrokes((prev) => {
+          const cur = prev[activeCoupletSlot] ?? [];
+          setCoupletRedo((r) => ({
+            ...r,
+            [activeCoupletSlot]: [...(r[activeCoupletSlot] ?? []).slice(-49), cur],
+          }));
+          return { ...prev, [activeCoupletSlot]: previous };
+        });
+        return { ...u, [activeCoupletSlot]: stack.slice(0, -1) };
+      });
+      return;
+    }
+
     setUndoHistory((u) => {
       const stack = u[pageIndex] ?? [];
       if (stack.length === 0) return u;
@@ -610,9 +746,27 @@ export function App() {
       });
       return { ...u, [pageIndex]: stack.slice(0, -1) };
     });
-  }, [pageIndex]);
+  }, [isCoupletMode, activeCoupletSlot, pageIndex]);
 
   const handleRedo = useCallback(() => {
+    if (isCoupletMode) {
+      setCoupletRedo((r) => {
+        const stack = r[activeCoupletSlot] ?? [];
+        if (stack.length === 0) return r;
+        const next = stack[stack.length - 1];
+        setCoupletStrokes((prev) => {
+          const cur = prev[activeCoupletSlot] ?? [];
+          setCoupletUndo((u) => ({
+            ...u,
+            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
+          }));
+          return { ...prev, [activeCoupletSlot]: next };
+        });
+        return { ...r, [activeCoupletSlot]: stack.slice(0, -1) };
+      });
+      return;
+    }
+
     setRedoHistory((r) => {
       const stack = r[pageIndex] ?? [];
       if (stack.length === 0) return r;
@@ -627,11 +781,31 @@ export function App() {
       });
       return { ...r, [pageIndex]: stack.slice(0, -1) };
     });
-  }, [pageIndex]);
+  }, [isCoupletMode, activeCoupletSlot, pageIndex]);
 
   const handleClear = useCallback(() => {
     if (currentStrokes.length === 0) return;
-    if (window.confirm('確定要清空本頁畫布上的所有筆跡嗎？')) {
+    if (
+      window.confirm(
+        isCoupletMode
+          ? '確定要清空目前這張春聯上的所有筆跡嗎？'
+          : '確定要清空本頁畫布上的所有筆跡嗎？'
+      )
+    ) {
+      if (isCoupletMode) {
+        setCoupletUndo((u) => ({
+          ...u,
+          [activeCoupletSlot]: [
+            ...(u[activeCoupletSlot] ?? []).slice(-49),
+            currentStrokes,
+          ],
+        }));
+        setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
+        setCoupletStrokes((prev) => ({ ...prev, [activeCoupletSlot]: [] }));
+        showToast('已清空目前春聯筆跡');
+        return;
+      }
+
       setUndoHistory((u) => ({
         ...u,
         [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), currentStrokes],
@@ -640,7 +814,7 @@ export function App() {
       setPagesStrokes((prev) => ({ ...prev, [pageIndex]: [] }));
       showToast('已清空本頁筆跡');
     }
-  }, [currentStrokes, pageIndex, showToast]);
+  }, [isCoupletMode, activeCoupletSlot, currentStrokes, pageIndex, showToast]);
 
   const handlePageStep = useCallback(
     (delta: -1 | 1) => {
@@ -694,6 +868,19 @@ export function App() {
     (options: ExportOptions): string | null => {
       const { width, height } = stageSize;
       if (width <= 0 || height <= 0) return null;
+      if (isCoupletMode) {
+        const canvas = renderCoupletExportCanvas(
+          width,
+          height,
+          paper,
+          trace,
+          couplet,
+          coupletStrokes,
+          coupletStageSizes,
+          options
+        );
+        return canvas.toDataURL('image/png');
+      }
       const sx = paper.layoutMode === 'scroll' ? scrollPos.x : 0;
       const sy = paper.layoutMode === 'scroll' ? scrollPos.y : 0;
       const canvas = renderCompositeCanvas(
@@ -710,7 +897,19 @@ export function App() {
       );
       return canvas.toDataURL('image/png');
     },
-    [stageSize, paper, trace, displayText, currentStrokes, pageIndex, scrollPos]
+    [
+      stageSize,
+      isCoupletMode,
+      paper,
+      trace,
+      couplet,
+      coupletStrokes,
+      coupletStageSizes,
+      displayText,
+      currentStrokes,
+      pageIndex,
+      scrollPos,
+    ]
   );
 
   const handleSaveArtwork = useCallback(
@@ -718,18 +917,29 @@ export function App() {
       const { width, height } = stageSize;
       const sx = paper.layoutMode === 'scroll' ? scrollPos.x : 0;
       const sy = paper.layoutMode === 'scroll' ? scrollPos.y : 0;
-      const canvas = renderCompositeCanvas(
-        width,
-        height,
-        paper,
-        trace,
-        displayText,
-        currentStrokes,
-        options,
-        pageIndex,
-        sx,
-        sy
-      );
+      const canvas = isCoupletMode
+        ? renderCoupletExportCanvas(
+            width,
+            height,
+            paper,
+            trace,
+            couplet,
+            coupletStrokes,
+            coupletStageSizes,
+            options
+          )
+        : renderCompositeCanvas(
+            width,
+            height,
+            paper,
+            trace,
+            displayText,
+            currentStrokes,
+            options,
+            pageIndex,
+            sx,
+            sy
+          );
       const dataUrl = canvas.toDataURL('image/png');
       const thumbnailUrl = createThumbnail(canvas);
 
@@ -746,16 +956,44 @@ export function App() {
         meta: {
           brushName: brushMeta?.shortLabel ?? brush.type,
           paperName: paperMeta?.label ?? paper.material,
-          gridName: gridMeta?.label ?? paper.gridType,
-          textSnippet: displayText.slice(0, 24),
-          strokeCount: currentStrokes.length,
+          gridName: isCoupletMode
+            ? couplet.layout === 'diamond'
+              ? '45° 斗方春聯'
+              : '三件套春聯'
+            : gridMeta?.label ?? paper.gridType,
+          textSnippet: isCoupletMode
+            ? couplet.layout === 'diamond'
+              ? couplet.diamondText
+              : `${couplet.topText} · ${couplet.rightText}`
+            : displayText.slice(0, 24),
+          strokeCount: isCoupletMode
+            ? couplet.layout === 'diamond'
+              ? coupletStrokes.diamond.length
+              : coupletStrokes.right.length +
+                coupletStrokes.left.length +
+                coupletStrokes.top.length
+            : currentStrokes.length,
         },
       };
 
       await saveArtwork(item);
       setArtworks((prev) => [item, ...prev]);
     },
-    [stageSize, brush.type, paper, trace, displayText, currentStrokes, pageIndex, scrollPos.x, scrollPos.y]
+    [
+      stageSize,
+      isCoupletMode,
+      brush.type,
+      paper,
+      trace,
+      couplet,
+      coupletStrokes,
+      coupletStageSizes,
+      displayText,
+      currentStrokes,
+      pageIndex,
+      scrollPos.x,
+      scrollPos.y,
+    ]
   );
 
   const handleDeleteArtwork = useCallback(
@@ -786,7 +1024,7 @@ export function App() {
 
   const quickToggleEraser = () => {
     if (brush.type === 'eraser') {
-      const prevType = lastDrawingBrushRef.current || 'fude';
+      const prevType = lastDrawingBrushRef.current || 'zhongKai';
       const preset = BRUSH_PRESETS.find((b) => b.type === prevType) ?? BRUSH_PRESETS[0];
       setBrush((b) => ({
         ...b,
@@ -847,13 +1085,46 @@ export function App() {
                 墨跡臨摹
               </h1>
               <p className="text-[10px] text-stone-400 leading-tight hidden sm:block truncate">
-                {trace.mode === 'overlay'
-                  ? '臨摹疊字'
-                  : trace.mode === 'split'
-                    ? '分割對臨'
-                    : '自由書寫'}
-                {trace.mode !== 'free' && trace.title ? ` · ${trace.title}` : ''}
+                {isCoupletMode
+                  ? couplet.layout === 'diamond'
+                    ? '寫春聯 · 45° 斗方'
+                    : '寫春聯 · 三件套'
+                  : trace.mode === 'overlay'
+                    ? '臨摹疊字'
+                    : trace.mode === 'split'
+                      ? '分割對臨'
+                      : '自由書寫'}
+                {!isCoupletMode && trace.mode !== 'free' && trace.title
+                  ? ` · ${trace.title}`
+                  : ''}
               </p>
+            </div>
+
+            {/* Mode Switcher: 臨摹練字 / 寫春聯 */}
+            <div className="ml-1 sm:ml-2 flex items-center bg-stone-800 p-0.5 rounded-xl border border-stone-700/80 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspaceMode('practice')}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  !isCoupletMode
+                    ? 'bg-stone-100 text-stone-900 shadow-xs'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+              >
+                臨摹
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspaceMode('couplet')}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 ${
+                  isCoupletMode
+                    ? 'bg-red-700 text-amber-50 shadow-xs'
+                    : 'text-stone-300 hover:text-amber-200'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                寫春聯
+              </button>
             </div>
           </div>
 
@@ -910,10 +1181,16 @@ export function App() {
             <button
               type="button"
               onClick={() => setModalState({ open: true, tab: 'share' })}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
+              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm ${
+                isCoupletMode
+                  ? 'bg-red-700 hover:bg-red-600'
+                  : 'bg-amber-600 hover:bg-amber-500'
+              }`}
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline sm:inline">儲存</span>
+              <span className="hidden xs:inline sm:inline">
+                {isCoupletMode ? '分享春聯' : '儲存'}
+              </span>
             </button>
           </div>
         </header>
@@ -955,36 +1232,38 @@ export function App() {
             )}
           </button>
 
-          {/* Prominent Font / Grid Size Controls */}
-          <div
-            className={`flex items-center rounded-xl border overflow-hidden ${
-              effectiveDarkUi
-                ? 'bg-stone-800 border-stone-700'
-                : 'bg-white border-stone-300'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => adjustGridFontSize(-8)}
-              className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
-              title="縮小字格與字體"
+          {/* Prominent Font / Grid Size Controls (Practice Mode) */}
+          {!isCoupletMode && (
+            <div
+              className={`flex items-center rounded-xl border overflow-hidden ${
+                effectiveDarkUi
+                  ? 'bg-stone-800 border-stone-700'
+                  : 'bg-white border-stone-300'
+              }`}
             >
-              <span>字</span>
-              <Minus className="w-3 h-3" />
-            </button>
-            <span className="px-1.5 text-[11px] font-mono opacity-75">
-              {paper.gridSize}
-            </span>
-            <button
-              type="button"
-              onClick={() => adjustGridFontSize(8)}
-              className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
-              title="放大字格與字體"
-            >
-              <span>字</span>
-              <Plus className="w-3 h-3" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => adjustGridFontSize(-8)}
+                className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
+                title="縮小字格與字體"
+              >
+                <span>字</span>
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="px-1.5 text-[11px] font-mono opacity-75">
+                {paper.gridSize}
+              </span>
+              <button
+                type="button"
+                onClick={() => adjustGridFontSize(8)}
+                className="px-2 py-1 hover:bg-amber-500/15 font-semibold transition flex items-center gap-0.5"
+                title="放大字格與字體"
+              >
+                <span>字</span>
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          )}
 
           {/* Prominent Canvas Zoom Controls */}
           <div
@@ -1021,52 +1300,9 @@ export function App() {
           </div>
         </div>
 
-        {/* Right: Mode Toggle (Paged / Continuous Scroll) + Page Turn or Scroll Line Controls */}
+        {/* Right: Spring Couplet Controls OR Paged/Scroll Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <div
-            className={`flex items-center rounded-xl border overflow-hidden ${
-              effectiveDarkUi
-                ? 'bg-stone-800 border-stone-700'
-                : 'bg-white border-stone-300'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setPaper((p) => ({ ...p, layoutMode: 'paged' }))}
-              className={`px-2 py-1 text-[11px] font-semibold transition ${
-                (paper.layoutMode ?? 'paged') === 'paged'
-                  ? 'bg-amber-600 text-white'
-                  : 'hover:bg-amber-500/15'
-              }`}
-              title="分頁模式"
-            >
-              分頁
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPaper((p) => ({
-                  ...p,
-                  layoutMode: 'scroll',
-                  scrollLineCells: p.scrollLineCells ?? 5,
-                  verticalOrder:
-                    p.direction === 'vertical'
-                      ? p.verticalOrder ?? 'ltr'
-                      : p.verticalOrder,
-                }))
-              }
-              className={`px-2 py-1 text-[11px] font-semibold transition ${
-                paper.layoutMode === 'scroll'
-                  ? 'bg-amber-600 text-white'
-                  : 'hover:bg-amber-500/15'
-              }`}
-              title="連續無限捲動模式"
-            >
-              捲軸
-            </button>
-          </div>
-
-          {paper.layoutMode === 'scroll' ? (
+          {isCoupletMode ? (
             <>
               <div
                 className={`flex items-center rounded-xl border overflow-hidden ${
@@ -1074,50 +1310,108 @@ export function App() {
                     ? 'bg-stone-800 border-stone-700'
                     : 'bg-white border-stone-300'
                 }`}
-                title="每行/列字數"
               >
                 <button
                   type="button"
                   onClick={() =>
-                    setPaper((p) => ({
-                      ...p,
-                      scrollLineCells: Math.max(3, (p.scrollLineCells ?? 5) - 1),
-                    }))
+                    setCouplet((c) => ({ ...c, layout: 'diamond' }))
                   }
-                  className="px-1.5 py-1 hover:bg-amber-500/15 transition"
+                  className={`px-2 py-1 text-[11px] font-semibold transition ${
+                    couplet.layout === 'diamond'
+                      ? 'bg-red-700 text-amber-50'
+                      : 'hover:bg-red-500/15'
+                  }`}
                 >
-                  <Minus className="w-3 h-3" />
+                  45° 斗方
                 </button>
-                <span className="px-1.5 text-[11px] font-mono">
-                  {paper.scrollLineCells ?? 5}字/行
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setCouplet((c) => ({ ...c, layout: 'set' }))}
+                  className={`px-2 py-1 text-[11px] font-semibold transition ${
+                    couplet.layout === 'set'
+                      ? 'bg-red-700 text-amber-50'
+                      : 'hover:bg-red-500/15'
+                  }`}
+                >
+                  三件套
+                </button>
+              </div>
+
+              {couplet.layout === 'diamond' ? (
                 <button
                   type="button"
                   onClick={() =>
-                    setPaper((p) => ({
-                      ...p,
-                      scrollLineCells: Math.min(16, (p.scrollLineCells ?? 5) + 1),
+                    setCouplet((c) => ({
+                      ...c,
+                      diamondRotated: !c.diamondRotated,
                     }))
                   }
-                  className="px-1.5 py-1 hover:bg-amber-500/15 transition"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              </div>
-              {(Math.abs(scrollPos.x) > 4 || Math.abs(scrollPos.y) > 4) && (
-                <button
-                  type="button"
-                  onClick={() => setScrollPos({ x: 0, y: 0 })}
                   className={`px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
                     effectiveDarkUi
                       ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
                       : 'bg-white border-stone-300 hover:bg-stone-50'
                   }`}
-                  title="捲回起點"
+                  title="切換 45° 菱形或方正斗方"
                 >
-                  回起點
+                  {couplet.diamondRotated ? '45° 菱形' : '方正 0°'}
                 </button>
+              ) : (
+                <div
+                  className={`flex items-center rounded-xl border overflow-hidden ${
+                    effectiveDarkUi
+                      ? 'bg-stone-800 border-stone-700'
+                      : 'bg-white border-stone-300'
+                  }`}
+                >
+                  {(
+                    [
+                      { id: 'right', label: '上聯' },
+                      { id: 'left', label: '下聯' },
+                      { id: 'top', label: '橫批' },
+                    ] as { id: CoupletPiece; label: string }[]
+                  ).map((p) => {
+                    const active = couplet.activePiece === p.id;
+                    const hasStrokes = (coupletStrokes[p.id]?.length ?? 0) > 0;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          setCouplet((c) => ({ ...c, activePiece: p.id }))
+                        }
+                        className={`px-2 py-1 text-[11px] font-semibold transition flex items-center gap-1 ${
+                          active
+                            ? 'bg-amber-600 text-white'
+                            : 'hover:bg-amber-500/15'
+                        }`}
+                      >
+                        <span>{p.label}</span>
+                        {hasStrokes && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              active ? 'bg-amber-100' : 'bg-red-500'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => togglePanel('couplet')}
+                className={`px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                  activePanel === 'couplet'
+                    ? 'bg-red-700 text-amber-50 border-red-700'
+                    : effectiveDarkUi
+                      ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                      : 'bg-white border-stone-300 hover:bg-stone-50'
+                }`}
+              >
+                春聯字樣
+              </button>
             </>
           ) : (
             <>
@@ -1130,39 +1424,139 @@ export function App() {
               >
                 <button
                   type="button"
-                  onClick={() => handlePageStep(-1)}
-                  disabled={pageIndex <= 0}
-                  className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
-                  title="上一頁 (PageUp)"
+                  onClick={() => setPaper((p) => ({ ...p, layoutMode: 'paged' }))}
+                  className={`px-2 py-1 text-[11px] font-semibold transition ${
+                    (paper.layoutMode ?? 'paged') === 'paged'
+                      ? 'bg-amber-600 text-white'
+                      : 'hover:bg-amber-500/15'
+                  }`}
+                  title="分頁模式"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  分頁
                 </button>
-                <span className="px-2 text-[11px] font-mono">
-                  {pageIndex + 1} / {totalPages}
-                </span>
                 <button
                   type="button"
-                  onClick={() => handlePageStep(1)}
-                  disabled={pageIndex >= totalPages - 1}
-                  className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
-                  title="下一頁 (PageDown)"
+                  onClick={() =>
+                    setPaper((p) => ({
+                      ...p,
+                      layoutMode: 'scroll',
+                      scrollLineCells: p.scrollLineCells ?? 5,
+                      verticalOrder:
+                        p.direction === 'vertical'
+                          ? p.verticalOrder ?? 'ltr'
+                          : p.verticalOrder,
+                    }))
+                  }
+                  className={`px-2 py-1 text-[11px] font-semibold transition ${
+                    paper.layoutMode === 'scroll'
+                      ? 'bg-amber-600 text-white'
+                      : 'hover:bg-amber-500/15'
+                  }`}
+                  title="連續無限捲動模式"
                 >
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  捲軸
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleAddPage}
-                className={`p-1.5 rounded-xl border transition ${
-                  effectiveDarkUi
-                    ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
-                    : 'bg-white border-stone-300 hover:bg-stone-50'
-                }`}
-                title="新增空白頁"
-              >
-                <FilePlus2 className="w-3.5 h-3.5" />
-              </button>
+              {paper.layoutMode === 'scroll' ? (
+                <>
+                  <div
+                    className={`flex items-center rounded-xl border overflow-hidden ${
+                      effectiveDarkUi
+                        ? 'bg-stone-800 border-stone-700'
+                        : 'bg-white border-stone-300'
+                    }`}
+                    title="每行/列字數"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPaper((p) => ({
+                          ...p,
+                          scrollLineCells: Math.max(3, (p.scrollLineCells ?? 5) - 1),
+                        }))
+                      }
+                      className="px-1.5 py-1 hover:bg-amber-500/15 transition"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-mono">
+                      {paper.scrollLineCells ?? 5}字/行
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPaper((p) => ({
+                          ...p,
+                          scrollLineCells: Math.min(16, (p.scrollLineCells ?? 5) + 1),
+                        }))
+                      }
+                      className="px-1.5 py-1 hover:bg-amber-500/15 transition"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                  {(Math.abs(scrollPos.x) > 4 || Math.abs(scrollPos.y) > 4) && (
+                    <button
+                      type="button"
+                      onClick={() => setScrollPos({ x: 0, y: 0 })}
+                      className={`px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                        effectiveDarkUi
+                          ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                          : 'bg-white border-stone-300 hover:bg-stone-50'
+                      }`}
+                      title="捲回起點"
+                    >
+                      回起點
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div
+                    className={`flex items-center rounded-xl border overflow-hidden ${
+                      effectiveDarkUi
+                        ? 'bg-stone-800 border-stone-700'
+                        : 'bg-white border-stone-300'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePageStep(-1)}
+                      disabled={pageIndex <= 0}
+                      className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+                      title="上一頁 (PageUp)"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-2 text-[11px] font-mono">
+                      {pageIndex + 1} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handlePageStep(1)}
+                      disabled={pageIndex >= totalPages - 1}
+                      className="p-1.5 hover:bg-amber-500/15 disabled:opacity-30 transition"
+                      title="下一頁 (PageDown)"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddPage}
+                    className={`p-1.5 rounded-xl border transition ${
+                      effectiveDarkUi
+                        ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                        : 'bg-white border-stone-300 hover:bg-stone-50'
+                    }`}
+                    title="新增空白頁"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
@@ -1183,7 +1577,7 @@ export function App() {
           </button>
         )}
 
-        {trace.mode === 'split' && (
+        {!isCoupletMode && trace.mode === 'split' && (
           <SplitReferencePane
             trace={trace}
             paper={paper}
@@ -1192,6 +1586,8 @@ export function App() {
         )}
 
         <CanvasStage
+          workspaceMode={workspaceMode}
+          couplet={couplet}
           brush={brush}
           paper={paper}
           trace={trace}
@@ -1271,12 +1667,14 @@ export function App() {
               >
                 <h2 className="text-sm font-bold">
                   {activePanel === 'brush'
-                    ? '筆刷、墨色與壓感'
+                    ? '筆刷、金蔥銀漆與壓感'
                     : activePanel === 'paper'
-                      ? '亮暗紙張與格線'
-                      : activePanel === 'text'
-                        ? '字帖、經典與多字體'
-                        : '設定'}
+                      ? '春聯紙、宣紙與格線'
+                      : activePanel === 'couplet'
+                        ? '寫春聯版式與字樣'
+                        : activePanel === 'text'
+                          ? '字帖、經典與多字體'
+                          : '設定'}
                 </h2>
                 <button
                   type="button"
@@ -1303,6 +1701,21 @@ export function App() {
                     onPaperThemeHint={applyPaperContrastSwitch}
                     onUploadCustomBg={handleUploadCustomBg}
                     onClearCustomBg={handleClearCustomBg}
+                  />
+                )}
+                {activePanel === 'couplet' && (
+                  <CoupletDrawer
+                    couplet={couplet}
+                    paper={paper}
+                    strokeCounts={{
+                      diamond: coupletStrokes.diamond.length,
+                      right: coupletStrokes.right.length,
+                      left: coupletStrokes.left.length,
+                      top: coupletStrokes.top.length,
+                    }}
+                    onChangeCouplet={setCouplet}
+                    onChangePaper={setPaper}
+                    onOpenPaperDrawer={() => setActivePanel('paper')}
                   />
                 )}
                 {activePanel === 'text' && (
@@ -1417,23 +1830,42 @@ export function App() {
           >
             <Grid3X3 className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">
-              {GRID_TYPES.find((g) => g.id === paper.gridType)?.label ?? '紙格'}
+              {isCoupletMode
+                ? paper.material === 'custom'
+                  ? '自訂紙面'
+                  : (PAPER_MATERIALS.find((m) => m.id === paper.material)?.label ?? '紙張')
+                : (GRID_TYPES.find((g) => g.id === paper.gridType)?.label ?? '紙格')}
             </span>
           </button>
 
-          {/* Text, Classics & Fonts Button */}
-          <button
-            type="button"
-            onClick={() => togglePanel('text')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
-              activePanel === 'text'
-                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
-                : dockBtnInactive
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">字帖</span>
-          </button>
+          {/* Text / Couplet Button */}
+          {isCoupletMode ? (
+            <button
+              type="button"
+              onClick={() => togglePanel('couplet')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
+                activePanel === 'couplet'
+                  ? 'bg-red-700 text-amber-50 border-red-700 shadow-sm'
+                  : dockBtnInactive
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">春聯</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => togglePanel('text')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
+                activePanel === 'text'
+                  ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                  : dockBtnInactive
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">字帖</span>
+            </button>
+          )}
 
           {/* Mobile-style Settings Button */}
           <button
@@ -1456,9 +1888,17 @@ export function App() {
       <GalleryShareModal
         open={modalState.open}
         initialTab={modalState.tab}
+        isCoupletMode={isCoupletMode}
+        isCoupletSet={isCoupletMode && couplet.layout === 'set'}
         onClose={() => setModalState((m) => ({ ...m, open: false }))}
         artworks={artworks}
-        defaultTitle={trace.title || '墨跡作品'}
+        defaultTitle={
+          isCoupletMode
+            ? couplet.layout === 'diamond'
+              ? `春聯斗方_${couplet.diamondText || '福'}`
+              : `新春春聯_${couplet.topText || '迎春接福'}`
+            : trace.title || '墨跡作品'
+        }
         onGeneratePreview={handleGeneratePreview}
         onSaveArtwork={handleSaveArtwork}
         onDeleteArtwork={handleDeleteArtwork}
@@ -1467,7 +1907,7 @@ export function App() {
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md border border-white/10">
           {toast}
         </div>
       )}

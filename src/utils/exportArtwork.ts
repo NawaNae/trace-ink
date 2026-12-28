@@ -1,6 +1,15 @@
 import { replayStrokes } from '../engine/inkEngine';
-import { renderPaperComposite } from '../engine/paperRenderer';
+import {
+  computeCoupletSheetRect,
+  drawCoupletBackdrop,
+  drawCoupletPaperSheet,
+  renderCoupletComposite,
+  renderPaperComposite,
+} from '../engine/paperRenderer';
 import type {
+  CoupletSettings,
+  CoupletSheetRect,
+  CoupletSlot,
   ExportOptions,
   PaperSettings,
   StrokeRecord,
@@ -107,6 +116,248 @@ export function renderCompositeCanvas(
 
   if (options.includeSeal) {
     drawRedSeal(ctx, width, height, options.sealText);
+  }
+
+  return canvas;
+}
+
+/**
+ * Renders an offscreen stroke layer mapped from sourceRect into targetRect,
+ * clipped cleanly to targetRect so exported couplet strips align pixel-perfectly.
+ */
+function drawMappedCoupletStrokes(
+  ctx: CanvasRenderingContext2D,
+  strokes: StrokeRecord[],
+  sourceRect: CoupletSheetRect,
+  targetRect: CoupletSheetRect,
+  sourceStageWidth: number,
+  sourceStageHeight: number
+): void {
+  if (strokes.length === 0) return;
+
+  const offW = Math.max(1, Math.round(sourceStageWidth));
+  const offH = Math.max(1, Math.round(sourceStageHeight));
+  const scale = 2;
+  const inkCanvas = document.createElement('canvas');
+  inkCanvas.width = offW * scale;
+  inkCanvas.height = offH * scale;
+  const inkCtx = inkCanvas.getContext('2d')!;
+  inkCtx.scale(scale, scale);
+  replayStrokes(inkCtx, strokes, offW, offH, 0, 0);
+
+  // Map sourceRect -> targetRect
+  const sx = targetRect.width / Math.max(1, sourceRect.width);
+  const sy = targetRect.height / Math.max(1, sourceRect.height);
+
+  ctx.save();
+  ctx.translate(targetRect.centerX, targetRect.centerY);
+  if (targetRect.rotated) {
+    ctx.rotate(Math.PI / 4);
+  }
+  ctx.beginPath();
+  ctx.rect(
+    -targetRect.width * 0.5,
+    -targetRect.height * 0.5,
+    targetRect.width,
+    targetRect.height
+  );
+  ctx.clip();
+  if (targetRect.rotated) {
+    ctx.rotate(-Math.PI / 4);
+  }
+  ctx.scale(sx, sy);
+  ctx.translate(-sourceRect.centerX, -sourceRect.centerY);
+  ctx.drawImage(inkCanvas, 0, 0, offW, offH);
+  ctx.restore();
+}
+
+/**
+ * Renders a shareable Spring Couplet image:
+ * - Diamond 1-char 斗方: centered 45° (or upright) red sheet on dark studio backdrop
+ * - 3-piece Set (full set): traditional doorway composition (橫批 top + 上聯 right + 下聯 left)
+ * - 3-piece Set (single piece): active strip only
+ */
+export function renderCoupletExportCanvas(
+  stageWidth: number,
+  stageHeight: number,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  couplet: CoupletSettings,
+  coupletStrokes: Record<CoupletSlot, StrokeRecord[]>,
+  pieceStageSizes: Partial<Record<CoupletSlot, { width: number; height: number }>>,
+  options: ExportOptions
+): HTMLCanvasElement {
+  const isFullSet =
+    couplet.layout === 'set' && options.coupletExportFullSet !== false;
+
+  if (!isFullSet) {
+    const slot: CoupletSlot =
+      couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+    const width = Math.max(480, stageWidth);
+    const height = Math.max(480, stageHeight);
+    const scale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext('2d')!;
+    ctx.scale(scale, scale);
+
+    renderCoupletComposite(ctx, width, height, paper, trace, couplet, {
+      includeTrace: options.includeTrace,
+      includeGuide: options.includeGrid,
+    });
+
+    const inkCanvas = document.createElement('canvas');
+    inkCanvas.width = Math.round(width * scale);
+    inkCanvas.height = Math.round(height * scale);
+    const inkCtx = inkCanvas.getContext('2d')!;
+    inkCtx.scale(scale, scale);
+    replayStrokes(inkCtx, coupletStrokes[slot] ?? [], width, height, 0, 0);
+    ctx.drawImage(inkCanvas, 0, 0, width, height);
+
+    if (options.includeSeal) {
+      drawRedSeal(ctx, width, height, options.sealText);
+    }
+    return canvas;
+  }
+
+  // Full 3-piece traditional Spring Couplet showcase (橫批 + 上聯 + 下聯)
+  const outW = 1080;
+  const outH = 1360;
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d')!;
+
+  drawCoupletBackdrop(ctx, outW, outH);
+
+  // Subtle traditional wooden doorway panels in the background
+  ctx.save();
+  const doorMarginX = 96;
+  const doorTop = 270;
+  const doorBottom = outH - 72;
+  const doorW = outW - doorMarginX * 2;
+  const doorH = doorBottom - doorTop;
+  ctx.strokeStyle = 'rgba(218, 178, 108, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(doorMarginX, doorTop, doorW, doorH);
+  // Center seam of double wooden doors
+  ctx.beginPath();
+  ctx.moveTo(outW * 0.5, doorTop);
+  ctx.lineTo(outW * 0.5, doorBottom);
+  ctx.stroke();
+  // Subtle decorative door knockers (門環)
+  ctx.fillStyle = 'rgba(206, 164, 88, 0.16)';
+  ctx.beginPath();
+  ctx.arc(outW * 0.5 - 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
+  ctx.arc(outW * 0.5 + 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Compute target rects for the 3 pieces
+  const topW = 600;
+  const topH = 160;
+  const topRect: CoupletSheetRect = {
+    x: (outW - topW) * 0.5,
+    y: 66,
+    width: topW,
+    height: topH,
+    centerX: outW * 0.5,
+    centerY: 66 + topH * 0.5,
+    rotated: false,
+  };
+
+  const stripW = 196;
+  const stripH = 980;
+  const stripY = 290;
+  const leftRect: CoupletSheetRect = {
+    x: 132,
+    y: stripY,
+    width: stripW,
+    height: stripH,
+    centerX: 132 + stripW * 0.5,
+    centerY: stripY + stripH * 0.5,
+    rotated: false,
+  };
+  const rightRect: CoupletSheetRect = {
+    x: outW - 132 - stripW,
+    y: stripY,
+    width: stripW,
+    height: stripH,
+    centerX: outW - 132 - stripW * 0.5,
+    centerY: stripY + stripH * 0.5,
+    rotated: false,
+  };
+
+  // Draw the 3 red/custom paper sheets
+  drawCoupletPaperSheet(ctx, topRect, paper, trace, {
+    pieceKind: 'top',
+    charCount: couplet.horizontalCharCount,
+    horizontalOrder: couplet.horizontalOrder,
+    showBorder: couplet.showBorder,
+    showGuide: options.includeGrid,
+    showTrace: options.includeTrace && couplet.showTrace,
+    text: couplet.topText,
+    seedOffsetX: 40,
+    seedOffsetY: 20,
+  });
+  drawCoupletPaperSheet(ctx, rightRect, paper, trace, {
+    pieceKind: 'right',
+    charCount: couplet.verticalCharCount,
+    horizontalOrder: couplet.horizontalOrder,
+    showBorder: couplet.showBorder,
+    showGuide: options.includeGrid,
+    showTrace: options.includeTrace && couplet.showTrace,
+    text: couplet.rightText,
+    seedOffsetX: 180,
+    seedOffsetY: 90,
+  });
+  drawCoupletPaperSheet(ctx, leftRect, paper, trace, {
+    pieceKind: 'left',
+    charCount: couplet.verticalCharCount,
+    horizontalOrder: couplet.horizontalOrder,
+    showBorder: couplet.showBorder,
+    showGuide: options.includeGrid,
+    showTrace: options.includeTrace && couplet.showTrace,
+    text: couplet.leftText,
+    seedOffsetX: 340,
+    seedOffsetY: 160,
+  });
+
+  // Map and render strokes for each piece
+  const pieces: Array<{
+    slot: 'top' | 'right' | 'left';
+    target: CoupletSheetRect;
+  }> = [
+    { slot: 'top', target: topRect },
+    { slot: 'right', target: rightRect },
+    { slot: 'left', target: leftRect },
+  ];
+
+  for (const { slot, target } of pieces) {
+    const strokes = coupletStrokes[slot] ?? [];
+    if (strokes.length === 0) continue;
+    const srcStage = pieceStageSizes[slot] ?? {
+      width: stageWidth,
+      height: stageHeight,
+    };
+    const srcRect = computeCoupletSheetRect(srcStage.width, srcStage.height, {
+      ...couplet,
+      layout: 'set',
+      activePiece: slot,
+    });
+    drawMappedCoupletStrokes(
+      ctx,
+      strokes,
+      srcRect,
+      target,
+      srcStage.width,
+      srcStage.height
+    );
+  }
+
+  if (options.includeSeal) {
+    drawRedSeal(ctx, outW, outH, options.sealText);
   }
 
   return canvas;

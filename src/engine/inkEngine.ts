@@ -37,6 +37,195 @@ function nextRand(state: RenderState): number {
   return state.seededRng / 4294967296;
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = (hex || '#1c1917').replace('#', '');
+  if (clean.length !== 6) return [28, 25, 23];
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return [28, 25, 23];
+  return [r, g, b];
+}
+
+function rgbStr(r: number, g: number, b: number, a = 1): string {
+  const cr = clamp(Math.round(r), 0, 255);
+  const cg = clamp(Math.round(g), 0, 255);
+  const cb = clamp(Math.round(b), 0, 255);
+  return a >= 0.999 ? `rgb(${cr},${cg},${cb})` : `rgba(${cr},${cg},${cb},${a.toFixed(3)})`;
+}
+
+/** Builds a metallic lacquer linear gradient (金漆 / 銀漆 / 銅漆) oriented across the brush */
+function createMetallicFill(
+  ctx: CanvasRenderingContext2D,
+  hex: string,
+  radius: number,
+  distanceAcc: number
+): CanvasGradient {
+  const [r, g, b] = parseHexRgb(hex);
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  // Subtle shimmer shift along stroke length so light appears to catch the liquid metal
+  const phase = Math.sin(distanceAcc * 0.045) * 0.16;
+  const grad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+
+  if (lum < 0.22) {
+    // Dark ink with metallic gold sheen (玄金閃墨)
+    grad.addColorStop(0, rgbStr(r * 0.7, g * 0.7, b * 0.7));
+    grad.addColorStop(clamp(0.42 + phase, 0.2, 0.75), rgbStr(r + 65, g + 52, b + 18));
+    grad.addColorStop(clamp(0.55 + phase, 0.3, 0.85), rgbStr(r + 22, g + 18, b + 12));
+    grad.addColorStop(1, rgbStr(r * 0.8, g * 0.8, b * 0.8));
+  } else {
+    // Gold, silver, copper, rose-gold metallic lacquer
+    const hiR = lerp(r, 255, 0.72);
+    const hiG = lerp(g, 253, 0.72);
+    const hiB = lerp(b, 238, 0.65);
+    const shR = r * 0.56;
+    const shG = g * 0.54;
+    const shB = b * 0.52;
+
+    grad.addColorStop(0, rgbStr(shR, shG, shB));
+    grad.addColorStop(clamp(0.32 + phase, 0.12, 0.55), rgbStr(r, g, b));
+    grad.addColorStop(clamp(0.5 + phase, 0.25, 0.78), rgbStr(hiR, hiG, hiB));
+    grad.addColorStop(clamp(0.72 + phase, 0.5, 0.92), rgbStr(r * 0.92, g * 0.9, b * 0.88));
+    grad.addColorStop(1, rgbStr(shR * 1.1, shG * 1.1, shB * 1.1));
+  }
+  return grad;
+}
+
+/** Draws a delicate 4-point specular star glint (閃亮點) for glitter pigments */
+function drawSparkleStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+  alpha: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+
+  // Soft tiny halo
+  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 1.35);
+  halo.addColorStop(0, color);
+  halo.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 1.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp 4-point star cross
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const arm = size;
+  const waist = Math.max(0.35, size * 0.22);
+  ctx.moveTo(0, -arm);
+  ctx.quadraticCurveTo(waist * 0.5, -waist * 0.5, arm, 0);
+  ctx.quadraticCurveTo(waist * 0.5, waist * 0.5, 0, arm);
+  ctx.quadraticCurveTo(-waist * 0.5, waist * 0.5, -arm, 0);
+  ctx.quadraticCurveTo(-waist * 0.5, -waist * 0.5, 0, -arm);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Adds metallic powder micro-shimmer & glitter sparkles (金蔥/銀蔥) on top of a stamp */
+function renderPigmentFinishAccents(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  brush: BrushSettings,
+  state: RenderState
+): void {
+  const finish = brush.finish ?? 'standard';
+  if (finish === 'standard' || radius < 0.8) return;
+
+  const [r, g, b] = parseHexRgb(brush.color);
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const sparkleColor =
+    lum < 0.22
+      ? '#fae084' // warm gold glints for dark玄金閃墨
+      : r > b + 20
+        ? '#fffbe0' // warm champagne white-gold highlight
+        : '#ffffff'; // crisp silver-white highlight
+  const midFlakeColor =
+    lum < 0.22
+      ? '#d4a238'
+      : rgbStr(lerp(r, 255, 0.52), lerp(g, 252, 0.52), lerp(b, 236, 0.45));
+
+  ctx.save();
+  if (finish === 'metallic') {
+    // Subtle metallic powder luster specks
+    if (nextRand(state) < 0.42) {
+      const a = nextRand(state) * Math.PI * 2;
+      const d = Math.sqrt(nextRand(state)) * radius * 0.76;
+      ctx.fillStyle = sparkleColor;
+      ctx.globalAlpha = brush.opacity * (0.28 + nextRand(state) * 0.35);
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 0.55 + nextRand(state) * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Glitter (金蔥 / 銀蔥 / 玫金蔥): micro foil flakes + crisp specular glints
+  const flakeChance = clamp(0.45 + radius * 0.04, 0.45, 0.92);
+  if (nextRand(state) < flakeChance) {
+    const count = Math.min(3, 1 + Math.floor(radius / 7));
+    for (let i = 0; i < count; i++) {
+      const a = nextRand(state) * Math.PI * 2;
+      const d = Math.sqrt(nextRand(state)) * radius * 0.84;
+      const fx = x + Math.cos(a) * d;
+      const fy = y + Math.sin(a) * d;
+      const fSize = clamp(0.65 + nextRand(state) * Math.min(1.5, radius * 0.22), 0.6, 2.2);
+
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(nextRand(state) * Math.PI);
+      ctx.fillStyle = nextRand(state) > 0.38 ? sparkleColor : midFlakeColor;
+      ctx.globalAlpha = brush.opacity * (0.55 + nextRand(state) * 0.42);
+      // Diamond micro-glitter facet
+      ctx.beginPath();
+      ctx.moveTo(0, -fSize);
+      ctx.lineTo(fSize * 0.72, 0);
+      ctx.lineTo(0, fSize);
+      ctx.lineTo(-fSize * 0.72, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Occasional crisp 4-point star sparkle (閃亮點)
+  const starChance = clamp(0.085 + radius * 0.006, 0.085, 0.22);
+  if (nextRand(state) < starChance) {
+    const a = nextRand(state) * Math.PI * 2;
+    const d = Math.sqrt(nextRand(state)) * radius * 0.72;
+    const starSize = clamp(1.7 + nextRand(state) * Math.min(2.6, radius * 0.32), 1.6, 4.4);
+    drawSparkleStar(
+      ctx,
+      x + Math.cos(a) * d,
+      y + Math.sin(a) * d,
+      starSize,
+      sparkleColor,
+      brush.opacity * (0.78 + nextRand(state) * 0.22)
+    );
+  }
+  ctx.restore();
+}
+
+function isCalligraphyHairBrush(type: BrushSettings['type']): boolean {
+  return (
+    type === 'xiaoKai' ||
+    type === 'zhongKai' ||
+    type === 'daKai' ||
+    type === 'fude' ||
+    type === 'jianhao'
+  );
+}
+
 /**
  * Extracts high-frequency coalesced PointerEvents (Apple Pencil / S-Pen / Wacom 120-240Hz).
  * Converts client coordinates into canvas-local logical coordinates accounting for zoom.
@@ -98,7 +287,7 @@ function computeEffectivePressure(
         raw = Math.min(raw, Math.max(pt.pressure * 0.65, landingCap));
       }
       // Subtle velocity modulation for soft brushes
-      if (brush.type === 'fude' || brush.type === 'jianhao' || brush.type === 'watercolor') {
+      if (isCalligraphyHairBrush(brush.type) || brush.type === 'watercolor') {
         const slowBoost = clamp(1 - smoothedVelocity * 0.14, 0.88, 1.06);
         raw = clamp(raw * slowBoost, 0.03, 1);
       }
@@ -172,51 +361,159 @@ function drawBrushStamp(
   const tiltMag = Math.hypot(pt.tiltX, pt.tiltY); // degrees, 0..90
   const tiltRatio = clamp(tiltMag / 65, 0, 1);
   const tiltAngle = tiltMag > 4 ? Math.atan2(pt.tiltY, pt.tiltX) : angle;
+  const isMetallicOrGlitter =
+    brush.finish === 'metallic' || brush.finish === 'glitter';
 
-  if (brush.type === 'fude' || brush.type === 'jianhao') {
-    const isJianhao = brush.type === 'jianhao';
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tiltMag > 6 ? tiltAngle : angle);
+  if (isCalligraphyHairBrush(brush.type)) {
+    // Authentic calligraphy brush hair simulation (小楷 / 中楷 / 大楷 / 兼毫)
+    const profile =
+      brush.type === 'xiaoKai'
+        ? {
+            bristles: 9,
+            spread: 0.88,
+            dryThreshold: 1.5,
+            dryGain: 0.34,
+            maxDry: 0.56,
+            tipElong: 1.24,
+            haloAlpha: 0.05,
+            splitEdge: 0.24,
+          }
+        : brush.type === 'daKai'
+          ? {
+              bristles: 20,
+              spread: 1.08,
+              dryThreshold: 0.82,
+              dryGain: 0.48,
+              maxDry: 0.78,
+              tipElong: 1.32,
+              haloAlpha: 0.09,
+              splitEdge: 0.46,
+            }
+          : brush.type === 'jianhao'
+            ? {
+                bristles: 12,
+                spread: 0.93,
+                dryThreshold: 1.35,
+                dryGain: 0.36,
+                maxDry: 0.58,
+                tipElong: 1.26,
+                haloAlpha: 0.06,
+                splitEdge: 0.3,
+              }
+            : {
+                // zhongKai / legacy fude
+                bristles: 15,
+                spread: 1.0,
+                dryThreshold: 1.05,
+                dryGain: 0.44,
+                maxDry: 0.72,
+                tipElong: 1.28,
+                haloAlpha: 0.075,
+                splitEdge: 0.38,
+              };
 
-    const dryThreshold = isJianhao ? 1.55 : 1.15;
+    const strokeAngle = tiltMag > 8 ? tiltAngle : angle;
     const dryFactor = clamp(
-      (velocity - dryThreshold) * (isJianhao ? 0.32 : 0.42) * (1.1 - pressure),
+      (velocity - profile.dryThreshold) * profile.dryGain * (1.15 - pressure * 0.72) +
+        (1 - pressure) * 0.14 * (1 - brush.hardness),
       0,
-      isJianhao ? 0.48 : 0.68
+      profile.maxDry
     );
     const elongation =
-      1 + tiltRatio * 0.65 + (1 - brush.hardness) * (isJianhao ? 0.12 : 0.18);
+      profile.tipElong + tiltRatio * 0.62 + (1 - brush.hardness) * 0.16;
 
-    if (dryFactor > 0.1 && r > 2.2) {
-      const bristles = Math.min(11, Math.max(4, Math.floor(r * 0.72)));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(strokeAngle);
+
+    const fillStyle: string | CanvasGradient = isMetallicOrGlitter
+      ? createMetallicFill(ctx, brush.color, r, state.distanceAcc)
+      : brush.color;
+
+    // 1. Subtle wet ink edge absorption halo at slow speed / heavy press
+    if (!isMetallicOrGlitter && dryFactor < 0.18 && velocity < 0.7 && r > 3) {
       ctx.fillStyle = brush.color;
-      for (let b = 0; b < bristles; b++) {
-        if (nextRand(state) < dryFactor * 0.6) continue;
-        const offset = (b / (bristles - 1) - 0.5) * r * 1.65;
-        const br = Math.max(0.5, (r / bristles) * (1.2 + nextRand(state) * 0.8));
-        ctx.globalAlpha = brush.opacity * clamp(1 - dryFactor * 0.5, 0.28, 1);
-        ctx.beginPath();
-        ctx.ellipse(0, offset, br * elongation, br * 0.86, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      ctx.fillStyle = brush.color;
-      ctx.globalAlpha = brush.opacity * clamp(0.78 + pressure * 0.22, 0.4, 1);
+      ctx.globalAlpha = brush.opacity * profile.haloAlpha * pressure;
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * elongation, r * 0.9, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, r * (elongation + 0.14), r * 1.12, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // 2. Core pointed brush belly (teardrop/flame tip silhouette)
+    if (dryFactor < 0.58) {
+      const coreScale = clamp(1 - dryFactor * 0.82, 0.32, 0.96);
+      ctx.fillStyle = fillStyle;
+      ctx.globalAlpha =
+        brush.opacity * clamp((0.82 + pressure * 0.18) * (1 - dryFactor * 0.45), 0.28, 1);
+
+      const rx = r * elongation * coreScale;
+      const ry = r * 0.86 * coreScale;
+      ctx.beginPath();
+      // Pointed brush tip at +rx, full rounded belly at -rx
+      ctx.moveTo(rx * 1.08, 0);
+      ctx.bezierCurveTo(rx * 0.45, -ry * 0.98, -rx * 0.65, -ry * 1.02, -rx * 0.92, 0);
+      ctx.bezierCurveTo(-rx * 0.65, ry * 1.02, rx * 0.45, ry * 0.98, rx * 1.08, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 3. Individual layered bristle filaments (筆毫分絲與飛白)
+    const count = Math.max(5, Math.min(profile.bristles, Math.floor(r * 1.15) + 4));
+    ctx.fillStyle = fillStyle;
+    for (let b = 0; b < count; b++) {
+      const norm = count === 1 ? 0 : (b / (count - 1)) * 2 - 1; // -1 .. +1
+      const absNorm = Math.abs(norm);
+
+      // Outer bristles lift off first as speed increases (realistic 飛白!)
+      const edgeDryChance =
+        dryFactor * (0.35 + absNorm * 0.95) +
+        (absNorm > 0.72 ? profile.splitEdge * (1 - pressure * 0.6) * 0.35 : 0);
+      if (nextRand(state) < edgeDryChance) continue;
+
+      // Subtle organic bristle wave along stroke distance
+      const wave =
+        Math.sin(state.distanceAcc * 0.06 + b * 1.9) * r * 0.06 * (0.4 + absNorm);
+      const offsetY = norm * r * profile.spread * 0.96 + wave;
+      const offsetX = (nextRand(state) - 0.5) * r * 0.22 - absNorm * r * 0.16;
+
+      // Bristle thickness tapers toward outer edges
+      const edgeTaper = 1 - absNorm * 0.38;
+      const br = Math.max(
+        0.45,
+        (r / Math.max(4, count * 0.46)) * edgeTaper * (0.72 + nextRand(state) * 0.55)
+      );
+      const bLen = br * (elongation * 1.18 + dryFactor * 0.65);
+
+      ctx.globalAlpha =
+        brush.opacity *
+        clamp(
+          (0.62 + (1 - absNorm) * 0.34) * (1 - dryFactor * 0.42),
+          0.18,
+          0.96
+        );
+      ctx.beginPath();
+      ctx.ellipse(offsetX, offsetY, bLen, br * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
+
+    if (isMetallicOrGlitter) {
+      renderPigmentFinishAccents(ctx, x, y, r, brush, state);
+    }
     return;
   }
+
+  const standardFill: string | CanvasGradient = isMetallicOrGlitter
+    ? createMetallicFill(ctx, brush.color, r, state.distanceAcc)
+    : brush.color;
 
   if (brush.type === 'fountain') {
     ctx.save();
     ctx.translate(x, y);
     const nibAngle = -Math.PI / 4 + (pt.tiltX * Math.PI) / 360;
     ctx.rotate(nibAngle);
-    ctx.fillStyle = brush.color;
+    ctx.fillStyle = standardFill;
     ctx.globalAlpha = brush.opacity * clamp(0.76 + pressure * 0.24, 0.5, 1);
     const nibWidth = r * 1.32;
     const nibThickness = Math.max(0.5, r * 0.34);
@@ -224,6 +521,7 @@ function drawBrushStamp(
     ctx.ellipse(0, 0, nibWidth, nibThickness, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    if (isMetallicOrGlitter) renderPigmentFinishAccents(ctx, x, y, r, brush, state);
     return;
   }
 
@@ -233,12 +531,13 @@ function drawBrushStamp(
     ctx.translate(x, y);
     const nibAngle = -Math.PI / 5 + (pt.tiltX * Math.PI) / 320;
     ctx.rotate(nibAngle);
-    ctx.fillStyle = brush.color;
+    ctx.fillStyle = standardFill;
     ctx.globalAlpha = brush.opacity;
     const w = r * 2.1;
     const h = Math.max(0.7, r * 0.26);
     ctx.fillRect(-w / 2, -h / 2, w, h);
     ctx.restore();
+    if (isMetallicOrGlitter) renderPigmentFinishAccents(ctx, x, y, r, brush, state);
     return;
   }
 
@@ -247,7 +546,7 @@ function drawBrushStamp(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(-Math.PI / 6);
-    ctx.fillStyle = brush.color;
+    ctx.fillStyle = standardFill;
     ctx.globalAlpha = clamp(brush.opacity * 0.28, 0.06, 0.42);
     const w = r * 1.85;
     const h = Math.max(1.2, r * 0.65);
@@ -255,28 +554,33 @@ function drawBrushStamp(
     ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(2, h * 0.3));
     ctx.fill();
     ctx.restore();
+    if (isMetallicOrGlitter) renderPigmentFinishAccents(ctx, x, y, r, brush, state);
     return;
   }
 
   if (brush.type === 'brushPen' || brush.type === 'gelPen') {
     ctx.save();
-    ctx.fillStyle = brush.color;
+    ctx.translate(x, y);
+    ctx.fillStyle = standardFill;
     ctx.globalAlpha = brush.opacity;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    if (isMetallicOrGlitter) renderPigmentFinishAccents(ctx, x, y, r, brush, state);
     return;
   }
 
   if (brush.type === 'ballpoint') {
     ctx.save();
-    ctx.fillStyle = brush.color;
+    ctx.translate(x, y);
+    ctx.fillStyle = standardFill;
     ctx.globalAlpha = brush.opacity * clamp(0.55 + pressure * 0.45, 0.42, 0.96);
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    if (isMetallicOrGlitter) renderPigmentFinishAccents(ctx, x, y, r, brush, state);
     return;
   }
 
@@ -373,8 +677,13 @@ export class StrokeDrawer {
         return Math.max(0.5, base * lerp(0.76, 1.08, pressure));
       case 'marker':
         return Math.max(1.0, base * lerp(0.84, 1.06, pressure));
+      case 'xiaoKai':
+        return Math.max(0.5, base * lerp(0.16, 1.12, pressure));
+      case 'zhongKai':
       case 'fude':
         return Math.max(0.6, base * lerp(0.18, 1.18, pressure));
+      case 'daKai':
+        return Math.max(0.8, base * lerp(0.2, 1.24, pressure));
       case 'jianhao':
         return Math.max(0.6, base * lerp(0.24, 1.14, pressure));
       case 'brushPen':

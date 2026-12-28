@@ -1,6 +1,12 @@
 import { buildFontFamilyString } from '../data/fonts';
 import { GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
-import type { PaperMaterial, PaperSettings, TraceSettings } from '../types';
+import type {
+  CoupletSettings,
+  CoupletSheetRect,
+  PaperMaterial,
+  PaperSettings,
+  TraceSettings,
+} from '../types';
 
 const textureCache = new Map<PaperMaterial, HTMLCanvasElement>();
 let customBgImageEl: HTMLImageElement | null = null;
@@ -193,6 +199,70 @@ function getPaperTextureTile(material: PaperMaterial): HTMLCanvasElement {
       ctx.fillRect(rand() * size, rand() * size, 1.2, 1.2);
     }
     drawCurvedFibers(ctx, size, rand, 55, 'rgba(142, 128, 104, 0.038)', 8, 18, 0.5);
+  } else if (
+    material === 'coupletRed' ||
+    material === 'coupletGoldRed' ||
+    material === 'coupletWineRed'
+  ) {
+    // Authentic dyed red Xuan / Wannianhong (萬年紅) paper: fine bamboo laid lines + warm cellulose fibers
+    const isWine = material === 'coupletWineRed';
+    drawLaidLines(
+      ctx,
+      size,
+      isWine ? 'rgba(42, 6, 8, 0.075)' : 'rgba(72, 10, 10, 0.055)',
+      isWine ? 'rgba(255, 196, 150, 0.032)' : 'rgba(255, 200, 165, 0.038)',
+      4,
+      64
+    );
+    for (let i = 0; i < 3800; i++) {
+      ctx.fillStyle =
+        rand() > 0.48
+          ? isWine
+            ? 'rgba(36, 4, 6, 0.045)'
+            : 'rgba(84, 12, 12, 0.032)'
+          : isWine
+            ? 'rgba(255, 180, 145, 0.025)'
+            : 'rgba(255, 165, 130, 0.03)';
+      ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 1.4, 1);
+    }
+    drawCurvedFibers(
+      ctx,
+      size,
+      rand,
+      115,
+      isWine ? 'rgba(45, 6, 8, 0.08)' : 'rgba(92, 14, 14, 0.062)',
+      8,
+      20,
+      0.55
+    );
+    drawCurvedFibers(
+      ctx,
+      size,
+      rand,
+      65,
+      isWine ? 'rgba(245, 175, 135, 0.05)' : 'rgba(255, 190, 155, 0.058)',
+      10,
+      24,
+      0.6
+    );
+  } else if (material === 'coupletCloudRed') {
+    // Mulberry cloud-fiber red Xuan (雲龍紅宣): graceful translucent silky red-rose fibers
+    drawLaidLines(
+      ctx,
+      size,
+      'rgba(65, 8, 10, 0.045)',
+      'rgba(255, 195, 175, 0.03)',
+      4,
+      64
+    );
+    for (let i = 0; i < 3000; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(68, 10, 12, 0.032)' : 'rgba(255, 185, 165, 0.028)';
+      ctx.fillRect(rand() * size, rand() * size, 1.2, 1);
+    }
+    drawCurvedFibers(ctx, size, rand, 85, 'rgba(255, 210, 190, 0.13)', 24, 64, 1.1);
+    drawCurvedFibers(ctx, size, rand, 65, 'rgba(245, 180, 155, 0.085)', 18, 50, 0.78);
+    drawCurvedFibers(ctx, size, rand, 75, 'rgba(72, 10, 12, 0.065)', 10, 22, 0.52);
   } else if (material === 'darkSlate' || material === 'obsidian') {
     drawLaidLines(
       ctx,
@@ -246,7 +316,8 @@ function renderWorldSpaceAccents(
   viewY: number,
   width: number,
   height: number,
-  material: PaperMaterial
+  material: PaperMaterial,
+  goldFlakeScale = 1.0
 ): void {
   const chunkSize = 256;
   const startCx = Math.floor(viewX / chunkSize);
@@ -254,15 +325,22 @@ function renderWorldSpaceAccents(
   const startCy = Math.floor(viewY / chunkSize);
   const endCy = Math.floor((viewY + height) / chunkSize);
 
-  const needsGold = material === 'goldXuan' || material === 'darkSlate';
+  const needsGold =
+    material === 'goldXuan' ||
+    material === 'coupletGoldRed' ||
+    material === 'coupletWineRed' ||
+    material === 'darkSlate';
   const needsBark =
     material === 'xuan' ||
     material === 'goldXuan' ||
     material === 'antiqueXuan' ||
-    material === 'kraft';
+    material === 'kraft' ||
+    material === 'coupletRed' ||
+    material === 'coupletGoldRed';
   if (!needsGold && !needsBark) return;
 
   const salt = material.split('').reduce((a, c) => a + c.charCodeAt(0) * 131, 17);
+  const flakeScale = clamp(goldFlakeScale, 0.5, 1.6);
 
   ctx.save();
   for (let cy = startCy; cy <= endCy; cy++) {
@@ -273,11 +351,14 @@ function renderWorldSpaceAccents(
 
       // Subtle natural bark flecks (non-repeating)
       if (needsBark) {
-        const barkCount = material === 'kraft' ? 12 : 5;
+        const isRed = material === 'coupletRed' || material === 'coupletGoldRed';
+        const barkCount = material === 'kraft' ? 12 : isRed ? 4 : 5;
         ctx.fillStyle =
           material === 'kraft'
             ? 'rgba(72, 46, 22, 0.12)'
-            : 'rgba(110, 84, 52, 0.08)';
+            : isRed
+              ? 'rgba(58, 8, 8, 0.1)'
+              : 'rgba(110, 84, 52, 0.08)';
         for (let b = 0; b < barkCount; b++) {
           const bx = baseX + rand() * chunkSize;
           const by = baseY + rand() * chunkSize;
@@ -287,54 +368,80 @@ function renderWorldSpaceAccents(
         }
       }
 
-      // Fine, delicate gold dust & micro-flakes (never chunky, never overpowering on dark paper)
+      // Natural varied-size gold dust & delicate foil micro-flakes:
+      // Multi-tier distribution (mostly fine dust + some small specks + occasional tiny foil chips)
+      // Strictly capped so flakes NEVER get oversized or distract from calligraphy strokes.
       if (needsGold) {
         const isDark = material === 'darkSlate';
+        const isRedGold =
+          material === 'coupletGoldRed' || material === 'coupletWineRed';
         const flakeCount = isDark
-          ? 7 + Math.floor(rand() * 6)
-          : 14 + Math.floor(rand() * 10);
+          ? 8 + Math.floor(rand() * 6)
+          : isRedGold
+            ? 20 + Math.floor(rand() * 12)
+            : 15 + Math.floor(rand() * 10);
 
         for (let g = 0; g < flakeCount; g++) {
           const gx = baseX + rand() * chunkSize;
           const gy = baseY + rand() * chunkSize;
-          const isMicroFlake = rand() < (isDark ? 0.22 : 0.3);
-          const r = isDark
-            ? isMicroFlake
-              ? 0.95 + rand() * 0.65
-              : 0.4 + rand() * 0.55
-            : isMicroFlake
-              ? 1.1 + rand() * 0.95
-              : 0.45 + rand() * 0.65;
+          const tier = rand();
+
+          // Tier 0 (0..0.60): ultra-fine gold dust
+          // Tier 1 (0.60..0.88): small irregular gold speck
+          // Tier 2 (0.88..1.00): delicate beaten gold-leaf chip (capped <= 2.45px)
+          const rawR =
+            tier < 0.6
+              ? (0.35 + rand() * 0.42) * flakeScale
+              : tier < 0.88
+                ? (0.72 + rand() * 0.52) * flakeScale
+                : (1.18 + rand() * 0.72) * flakeScale;
+          const r = clamp(rawR, 0.3, isDark ? 1.85 : 2.45);
 
           const alpha = isDark
-            ? 0.1 + rand() * 0.14 // subtle muted shimmer on dark paper
-            : 0.22 + rand() * 0.24; // warm delicate flecks on light paper
+            ? 0.11 + rand() * 0.15
+            : isRedGold
+              ? tier >= 0.88
+                ? 0.44 + rand() * 0.24
+                : 0.26 + rand() * 0.26
+              : 0.22 + rand() * 0.24;
 
-          if (!isMicroFlake) {
+          if (tier < 0.6) {
             ctx.fillStyle = isDark
-              ? `rgba(196, 162, 86, ${alpha.toFixed(3)})`
-              : `rgba(202, 158, 56, ${alpha.toFixed(3)})`;
+              ? `rgba(198, 165, 88, ${alpha.toFixed(3)})`
+              : isRedGold
+                ? `rgba(238, 198, 96, ${alpha.toFixed(3)})`
+                : `rgba(202, 158, 56, ${alpha.toFixed(3)})`;
             ctx.beginPath();
             ctx.arc(gx, gy, r, 0, Math.PI * 2);
             ctx.fill();
           } else {
-            const verts = 4 + Math.floor(rand() * 2);
+            const verts = tier >= 0.88 ? 4 + Math.floor(rand() * 3) : 4;
             ctx.save();
             ctx.translate(gx, gy);
             ctx.rotate(rand() * Math.PI * 2);
             ctx.beginPath();
             for (let v = 0; v < verts; v++) {
-              const a = (v / verts) * Math.PI * 2 + (rand() - 0.5) * 0.4;
-              const rad = r * (0.55 + rand() * 0.55);
+              const a = (v / verts) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+              const rad = r * (0.52 + rand() * 0.56);
               const px = Math.cos(a) * rad;
               const py = Math.sin(a) * rad;
               if (v === 0) ctx.moveTo(px, py);
               else ctx.lineTo(px, py);
             }
             ctx.closePath();
-            ctx.fillStyle = isDark
-              ? `rgba(186, 152, 76, ${(alpha * 0.95).toFixed(3)})`
-              : `rgba(212, 168, 62, ${(alpha * 1.05).toFixed(3)})`;
+            if (isRedGold && tier >= 0.88) {
+              // Subtle warm gold-leaf highlight on red Wannianhong paper
+              const grad = ctx.createLinearGradient(-r, -r, r, r);
+              grad.addColorStop(0, `rgba(252, 226, 134, ${Math.min(0.78, alpha + 0.12).toFixed(3)})`);
+              grad.addColorStop(1, `rgba(196, 146, 42, ${alpha.toFixed(3)})`);
+              ctx.fillStyle = grad;
+            } else {
+              ctx.fillStyle = isDark
+                ? `rgba(186, 152, 76, ${(alpha * 0.95).toFixed(3)})`
+                : isRedGold
+                  ? `rgba(228, 184, 78, ${alpha.toFixed(3)})`
+                  : `rgba(212, 168, 62, ${(alpha * 1.05).toFixed(3)})`;
+            }
             ctx.fill();
             ctx.restore();
           }
@@ -391,7 +498,15 @@ export function renderPaperBackground(
     ctx.restore();
   }
 
-  renderWorldSpaceAccents(ctx, scrollX, scrollY, width, height, material);
+  renderWorldSpaceAccents(
+    ctx,
+    scrollX,
+    scrollY,
+    width,
+    height,
+    material,
+    paper.goldFlakeScale ?? 1.0
+  );
 }
 
 /* ==================== Grid & Scroll Layout Metrics ==================== */
@@ -1183,4 +1298,394 @@ export function renderPaperComposite(
       );
     }
   }
+}
+
+/* ==================== Spring Couplet (寫春聯模式) Renderer ==================== */
+
+/**
+ * Computes the centered sheet rectangle for the active Spring Couplet piece.
+ */
+export function computeCoupletSheetRect(
+  width: number,
+  height: number,
+  couplet: CoupletSettings
+): CoupletSheetRect {
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+
+  if (couplet.layout === 'diamond') {
+    const minDim = Math.min(width, height);
+    if (couplet.diamondRotated) {
+      // Diagonal = side * sqrt(2) <= minDim * 0.88
+      const side = Math.max(120, Math.floor((minDim * 0.86) / Math.SQRT2));
+      return {
+        x: cx - side * 0.5,
+        y: cy - side * 0.5,
+        width: side,
+        height: side,
+        side,
+        centerX: cx,
+        centerY: cy,
+        rotated: true,
+      };
+    }
+    const side = Math.max(140, Math.floor(minDim * 0.78));
+    return {
+      x: cx - side * 0.5,
+      y: cy - side * 0.5,
+      width: side,
+      height: side,
+      side,
+      centerX: cx,
+      centerY: cy,
+      rotated: false,
+    };
+  }
+
+  if (couplet.activePiece === 'top') {
+    // Horizontal banner (橫批)
+    const chars = clamp(couplet.horizontalCharCount || 4, 2, 7);
+    const maxW = Math.max(220, Math.min(width * 0.9, 860));
+    const maxH = Math.max(110, Math.min(height * 0.56, 260));
+    const aspect = Math.max(2.2, chars * 0.82);
+    let sheetW = maxW;
+    let sheetH = sheetW / aspect;
+    if (sheetH > maxH) {
+      sheetH = maxH;
+      sheetW = Math.min(maxW, sheetH * aspect);
+    }
+    return {
+      x: cx - sheetW * 0.5,
+      y: cy - sheetH * 0.5,
+      width: sheetW,
+      height: sheetH,
+      centerX: cx,
+      centerY: cy,
+      rotated: false,
+    };
+  }
+
+  // Vertical strip (上聯 / 下聯)
+  const chars = clamp(couplet.verticalCharCount || 7, 3, 11);
+  const maxH = Math.max(260, height * 0.9);
+  const maxW = Math.max(110, Math.min(width * 0.44, 240));
+  const aspect = Math.max(2.6, chars * 0.74);
+  let sheetH = maxH;
+  let sheetW = sheetH / aspect;
+  if (sheetW > maxW) {
+    sheetW = maxW;
+    sheetH = Math.min(maxH, sheetW * aspect);
+  }
+  // Ensure comfortable brush writing width
+  sheetW = Math.max(Math.min(width * 0.78, 128), sheetW);
+  return {
+    x: cx - sheetW * 0.5,
+    y: cy - sheetH * 0.5,
+    width: sheetW,
+    height: sheetH,
+    centerX: cx,
+    centerY: cy,
+    rotated: false,
+  };
+}
+
+/**
+ * Draws a warm calligraphy studio desk backdrop behind a couplet sheet.
+ */
+export function drawCoupletBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  const grad = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.46,
+    Math.min(width, height) * 0.08,
+    width * 0.5,
+    height * 0.5,
+    Math.max(width, height) * 0.78
+  );
+  grad.addColorStop(0, '#332822');
+  grad.addColorStop(0.58, '#231b17');
+  grad.addColorStop(1, '#16110e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle warm wooden grain streaks
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 224, 185, 0.022)';
+  ctx.lineWidth = 1;
+  for (let y = 12; y < height; y += 22) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y + Math.sin(y * 0.04) * 3);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders one physical couplet paper sheet (diamond or strip) with shared paper material,
+ * drop shadow, optional decorative gold border, optional faint guide, and optional trace text.
+ */
+export function drawCoupletPaperSheet(
+  ctx: CanvasRenderingContext2D,
+  rect: CoupletSheetRect,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  options: {
+    pieceKind: 'diamond' | 'right' | 'left' | 'top';
+    charCount: number;
+    horizontalOrder: 'ltr' | 'rtl';
+    showBorder: boolean;
+    showGuide: boolean;
+    showTrace: boolean;
+    text: string;
+    seedOffsetX?: number;
+    seedOffsetY?: number;
+  }
+): void {
+  const {
+    pieceKind,
+    charCount,
+    horizontalOrder,
+    showBorder,
+    showGuide,
+    showTrace,
+    text,
+    seedOffsetX = 0,
+    seedOffsetY = 0,
+  } = options;
+
+  ctx.save();
+  ctx.translate(rect.centerX, rect.centerY);
+  if (rect.rotated) {
+    ctx.rotate(Math.PI / 4);
+  }
+
+  const hw = rect.width * 0.5;
+  const hh = rect.height * 0.5;
+
+  // Soft realistic drop shadow on studio desk
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 10;
+  ctx.fillStyle = '#8b1a1a';
+  ctx.fillRect(-hw, -hh, rect.width, rect.height);
+  ctx.restore();
+
+  // Clip to paper sheet and render the shared paper material!
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-hw, -hh, rect.width, rect.height);
+  ctx.clip();
+  ctx.translate(-hw, -hh);
+  renderPaperBackground(
+    ctx,
+    rect.width,
+    rect.height,
+    paper,
+    seedOffsetX,
+    seedOffsetY
+  );
+  // Subtle natural paper edge shading
+  const edgeGrad = ctx.createRadialGradient(
+    rect.width * 0.5,
+    rect.height * 0.5,
+    Math.min(rect.width, rect.height) * 0.25,
+    rect.width * 0.5,
+    rect.height * 0.5,
+    Math.max(rect.width, rect.height) * 0.78
+  );
+  edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.03)');
+  edgeGrad.addColorStop(1, 'rgba(0, 0, 0, 0.1)');
+  ctx.fillStyle = edgeGrad;
+  ctx.fillRect(0, 0, rect.width, rect.height);
+  ctx.restore();
+
+  // Delicate traditional double gold inner border
+  if (showBorder) {
+    const inset = Math.max(8, Math.min(16, Math.min(rect.width, rect.height) * 0.055));
+    const innerInset = inset + 4;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(232, 188, 86, 0.52)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(-hw + inset, -hh + inset, rect.width - inset * 2, rect.height - inset * 2);
+
+    ctx.strokeStyle = 'rgba(232, 188, 86, 0.28)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(
+      -hw + innerInset,
+      -hh + innerInset,
+      rect.width - innerInset * 2,
+      rect.height - innerInset * 2
+    );
+
+    // Subtle traditional corner squares
+    const cSize = Math.max(6, Math.min(11, inset * 0.85));
+    ctx.strokeStyle = 'rgba(242, 204, 108, 0.58)';
+    ctx.lineWidth = 1.1;
+    const corners: [number, number][] = [
+      [-hw + inset, -hh + inset],
+      [hw - inset - cSize, -hh + inset],
+      [-hw + inset, hh - inset - cSize],
+      [hw - inset - cSize, hh - inset - cSize],
+    ];
+    for (const [cx0, cy0] of corners) {
+      ctx.strokeRect(cx0, cy0, cSize, cSize);
+    }
+    ctx.restore();
+  }
+
+  // Optional faint guide lines (off by default = 無格子)
+  if (showGuide) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(246, 214, 128, 0.34)';
+    ctx.lineWidth = 0.85;
+    ctx.setLineDash([4, 5]);
+    if (pieceKind === 'diamond') {
+      ctx.beginPath();
+      ctx.moveTo(-hw + 14, 0);
+      ctx.lineTo(hw - 14, 0);
+      ctx.moveTo(0, -hh + 14);
+      ctx.lineTo(0, hh - 14);
+      ctx.stroke();
+    } else if (pieceKind === 'top') {
+      const padX = Math.max(14, rect.width * 0.06);
+      const cellW = (rect.width - padX * 2) / Math.max(1, charCount);
+      for (let i = 1; i < charCount; i++) {
+        const x = -hw + padX + i * cellW;
+        ctx.beginPath();
+        ctx.moveTo(x, -hh + 14);
+        ctx.lineTo(x, hh - 14);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-hw + padX, 0);
+      ctx.lineTo(hw - padX, 0);
+      ctx.stroke();
+    } else {
+      const padY = Math.max(16, rect.height * 0.055);
+      const cellH = (rect.height - padY * 2) / Math.max(1, charCount);
+      for (let i = 1; i < charCount; i++) {
+        const y = -hh + padY + i * cellH;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 14, y);
+        ctx.lineTo(hw - 14, y);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, -hh + padY);
+      ctx.lineTo(0, hh - padY);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Trace character(s) rendered UPRIGHT (even on 45° rotated diamond 斗方!)
+  if (showTrace && text.trim()) {
+    const fontFamily = buildFontFamilyString(trace.fontStack);
+    const chars = Array.from(text.replace(/\s+/g, ''));
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 224, 152, 0.24)';
+    ctx.globalAlpha = clamp(trace.opacity * 1.15, 0.12, 0.45);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (pieceKind === 'diamond') {
+      const ch = chars[0] || '福';
+      const fontSize = Math.round(rect.width * 0.68);
+      ctx.font = `${fontSize}px ${fontFamily}`;
+      ctx.fillText(ch, rect.centerX, rect.centerY + fontSize * 0.04);
+    } else if (pieceKind === 'top') {
+      const n = Math.max(1, Math.min(charCount, chars.length || charCount));
+      const padX = Math.max(16, rect.width * 0.07);
+      const usableW = rect.width - padX * 2;
+      const cellW = usableW / Math.max(1, charCount);
+      const fontSize = Math.round(Math.min(cellW * 0.78, rect.height * 0.66));
+      ctx.font = `${fontSize}px ${fontFamily}`;
+      for (let i = 0; i < n; i++) {
+        const slot = horizontalOrder === 'rtl' ? charCount - 1 - i : i;
+        const x = rect.x + padX + (slot + 0.5) * cellW;
+        ctx.fillText(chars[i], x, rect.centerY + fontSize * 0.04);
+      }
+    } else {
+      const n = Math.max(1, Math.min(charCount, chars.length || charCount));
+      const padY = Math.max(18, rect.height * 0.055);
+      const usableH = rect.height - padY * 2;
+      const cellH = usableH / Math.max(1, charCount);
+      const fontSize = Math.round(Math.min(cellH * 0.78, rect.width * 0.68));
+      ctx.font = `${fontSize}px ${fontFamily}`;
+      for (let i = 0; i < n; i++) {
+        const y = rect.y + padY + (i + 0.5) * cellH;
+        ctx.fillText(chars[i], rect.centerX, y + fontSize * 0.04);
+      }
+    }
+    ctx.restore();
+  }
+}
+
+export function renderCoupletComposite(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  couplet: CoupletSettings,
+  options?: {
+    includeTrace?: boolean;
+    includeGuide?: boolean;
+  }
+): void {
+  drawCoupletBackdrop(ctx, width, height);
+
+  const rect = computeCoupletSheetRect(width, height, couplet);
+  const pieceKind = couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+  const text =
+    pieceKind === 'diamond'
+      ? couplet.diamondText
+      : pieceKind === 'right'
+        ? couplet.rightText
+        : pieceKind === 'left'
+          ? couplet.leftText
+          : couplet.topText;
+  const charCount =
+    pieceKind === 'diamond'
+      ? 1
+      : pieceKind === 'top'
+        ? couplet.horizontalCharCount
+        : couplet.verticalCharCount;
+
+  drawCoupletPaperSheet(ctx, rect, paper, trace, {
+    pieceKind,
+    charCount,
+    horizontalOrder: couplet.horizontalOrder,
+    showBorder: couplet.showBorder,
+    showGuide: options?.includeGuide ?? couplet.showGuide,
+    showTrace: (options?.includeTrace ?? true) && couplet.showTrace,
+    text,
+  });
+
+  // Subtle piece badge label in studio desk margin (outside the sheet)
+  ctx.save();
+  ctx.fillStyle = 'rgba(245, 222, 179, 0.48)';
+  ctx.font = '500 12px "Noto Serif TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  const label =
+    pieceKind === 'diamond'
+      ? couplet.diamondRotated
+        ? '斗方 · 45° 菱形單字春聯'
+        : '斗方 · 方正單字春聯'
+      : pieceKind === 'right'
+        ? '上聯（右直條）'
+        : pieceKind === 'left'
+          ? '下聯（左直條）'
+          : '橫批（上橫條）';
+  ctx.fillText(label, width * 0.5, height - 10);
+  ctx.restore();
 }

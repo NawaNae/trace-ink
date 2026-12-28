@@ -2,9 +2,11 @@ import type {
   AppPreferences,
   ArtworkItem,
   BrushSettings,
+  CoupletSettings,
   CustomFontRecord,
   PaperSettings,
   TraceSettings,
+  WorkspaceMode,
 } from '../types';
 
 const DB_NAME = 'trace-ink-db';
@@ -20,13 +22,19 @@ export interface PersistedSettings {
   paper: PaperSettings;
   trace: TraceSettings;
   prefs: AppPreferences;
+  couplet?: CoupletSettings;
+  workspaceMode?: WorkspaceMode;
 }
 
 export function loadPersistedSettings(): Partial<PersistedSettings> | null {
   try {
     const rawV3 = localStorage.getItem(SETTINGS_KEY);
     if (rawV3) {
-      return JSON.parse(rawV3) as Partial<PersistedSettings>;
+      const parsed = JSON.parse(rawV3) as Partial<PersistedSettings>;
+      if (parsed.brush && parsed.brush.type === 'fude') {
+        parsed.brush = { ...parsed.brush, type: 'zhongKai' };
+      }
+      return parsed;
     }
     const rawLegacy =
       localStorage.getItem('trace-ink-settings-v2') ||

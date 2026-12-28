@@ -14,6 +14,8 @@ import { downloadDataUrl, shareArtworkImage } from '../utils/exportArtwork';
 interface GalleryShareModalProps {
   open: boolean;
   initialTab: 'share' | 'gallery';
+  isCoupletMode?: boolean;
+  isCoupletSet?: boolean;
   onClose: () => void;
   artworks: ArtworkItem[];
   defaultTitle: string;
@@ -26,6 +28,8 @@ interface GalleryShareModalProps {
 export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   open,
   initialTab,
+  isCoupletMode = false,
+  isCoupletSet = false,
   onClose,
   artworks,
   defaultTitle,
@@ -37,10 +41,11 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   const [tab, setTab] = useState<'share' | 'gallery'>(initialTab);
   const [title, setTitle] = useState(defaultTitle || '墨跡作品');
   const [options, setOptions] = useState<ExportOptions>({
-    includeGrid: true,
+    includeGrid: !isCoupletMode,
     includeTrace: false,
     includeSeal: true,
     sealText: '墨跡',
+    coupletExportFullSet: true,
   });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -51,9 +56,14 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab);
-      setTitle(defaultTitle || '墨跡作品');
+      setTitle(defaultTitle || (isCoupletMode ? '新春春聯' : '墨跡作品'));
+      setOptions((prev) => ({
+        ...prev,
+        includeGrid: isCoupletMode ? false : prev.includeGrid,
+        coupletExportFullSet: true,
+      }));
     }
-  }, [open, initialTab, defaultTitle]);
+  }, [open, initialTab, defaultTitle, isCoupletMode]);
 
   useEffect(() => {
     if (!open || tab !== 'share') return;
@@ -98,8 +108,8 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full sm:max-w-2xl max-h-[90dvh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4 text-stone-800">
+      <div className="w-full sm:max-w-2xl max-h-[90dvh] bg-white text-stone-800 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-stone-200 bg-stone-50/80">
           <div className="flex gap-1 bg-stone-200/70 p-1 rounded-xl">
@@ -185,7 +195,23 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
               </div>
 
               <div className="flex flex-wrap gap-3 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 px-3 py-2 rounded-xl border border-stone-200">
+                {isCoupletSet && (
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-red-50 text-red-900 px-3 py-2 rounded-xl border border-red-200 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={options.coupletExportFullSet !== false}
+                      onChange={(e) =>
+                        setOptions({
+                          ...options,
+                          coupletExportFullSet: e.target.checked,
+                        })
+                      }
+                      className="accent-red-700"
+                    />
+                    合成完整三件套（橫批＋上聯＋下聯）
+                  </label>
+                )}
+                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
                   <input
                     type="checkbox"
                     checked={options.includeGrid}
@@ -194,9 +220,9 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     }
                     className="accent-stone-900"
                   />
-                  保留格線
+                  {isCoupletMode ? '保留輔助線' : '保留格線'}
                 </label>
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 px-3 py-2 rounded-xl border border-stone-200">
+                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
                   <input
                     type="checkbox"
                     checked={options.includeTrace}
@@ -207,7 +233,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                   />
                   保留臨摹底字
                 </label>
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 px-3 py-2 rounded-xl border border-stone-200">
+                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
                   <input
                     type="checkbox"
                     checked={options.includeSeal}
@@ -234,9 +260,14 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                 <button
                   type="button"
                   onClick={handleShareCurrent}
-                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-amber-50 text-xs font-semibold transition"
+                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold transition ${
+                    isCoupletMode
+                      ? 'bg-red-700 hover:bg-red-800 text-amber-50'
+                      : 'bg-stone-900 hover:bg-stone-800 text-amber-50'
+                  }`}
                 >
-                  <Share2 className="w-4 h-4" /> 分享作品
+                  <Share2 className="w-4 h-4" />
+                  {isCoupletMode ? '分享春聯' : '分享作品'}
                 </button>
                 <button
                   type="button"

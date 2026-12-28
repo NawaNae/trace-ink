@@ -8,10 +8,12 @@ import {
 } from '../engine/inkEngine';
 import {
   computeScrollTraceExtent,
+  renderCoupletComposite,
   renderPaperComposite,
 } from '../engine/paperRenderer';
 import type {
   BrushSettings,
+  CoupletSettings,
   EraserMode,
   PaperSettings,
   StrokePoint,
@@ -19,6 +21,7 @@ import type {
   StylusButtonAction,
   TraceSettings,
   WheelBehavior,
+  WorkspaceMode,
 } from '../types';
 
 export interface ViewportState {
@@ -28,6 +31,8 @@ export interface ViewportState {
 }
 
 interface CanvasStageProps {
+  workspaceMode?: WorkspaceMode;
+  couplet?: CoupletSettings;
   brush: BrushSettings;
   paper: PaperSettings;
   trace: TraceSettings;
@@ -62,6 +67,8 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 export const CanvasStage: React.FC<CanvasStageProps> = ({
+  workspaceMode = 'practice',
+  couplet,
   brush,
   paper,
   trace,
@@ -107,7 +114,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const lastStrokeIdsKeyRef = useRef<string>('');
   const lastScrollKeyRef = useRef<string>('0:0');
 
-  const isScroll = paper.layoutMode === 'scroll';
+  const isCoupletMode = workspaceMode === 'couplet' && Boolean(couplet);
+  const isScroll = !isCoupletMode && paper.layoutMode === 'scroll';
   const scrollAxis: 'x' | 'y' = paper.direction === 'horizontal' ? 'y' : 'x';
   const growSign: 1 | -1 =
     paper.direction === 'horizontal'
@@ -205,13 +213,28 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    renderPaperComposite(ctx, size.width, size.height, paper, trace, displayText, {
-      pageIndex,
-      scrollX: effScrollX,
-      scrollY: effScrollY,
-    });
+    if (isCoupletMode && couplet) {
+      renderCoupletComposite(ctx, size.width, size.height, paper, trace, couplet);
+    } else {
+      renderPaperComposite(ctx, size.width, size.height, paper, trace, displayText, {
+        pageIndex,
+        scrollX: effScrollX,
+        scrollY: effScrollY,
+      });
+    }
     ctx.restore();
-  }, [size.width, size.height, paper, trace, displayText, pageIndex, effScrollX, effScrollY]);
+  }, [
+    size.width,
+    size.height,
+    isCoupletMode,
+    couplet,
+    paper,
+    trace,
+    displayText,
+    pageIndex,
+    effScrollX,
+    effScrollY,
+  ]);
 
   useEffect(() => {
     void bgRevision;
