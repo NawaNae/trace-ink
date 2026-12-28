@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trace-ink-v3';
+const CACHE_NAME = 'trace-ink-v4';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -23,12 +23,29 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  const isNav = req.mode === 'navigate' || req.destination === 'document';
+  const fetchReq = isNav ? new Request(req, { cache: 'no-cache' }) : req;
+
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          if (isNav) {
+            const textClone = res.clone();
+            const cacheClone = res.clone();
+            textClone
+              .text()
+              .then((html) => {
+                // Never cache unbuilt dev index.html if a branch deploy ever slips through
+                if (!html.includes('/src/main.tsx')) {
+                  return caches.open(CACHE_NAME).then((cache) => cache.put(req, cacheClone));
+                }
+              })
+              .catch(() => {});
+          } else {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
         }
         return res;
       })
