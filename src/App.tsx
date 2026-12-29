@@ -5,10 +5,12 @@ import {
   ChevronRight,
   Eraser,
   FilePlus2,
+  FlipHorizontal2,
   Grid3X3,
   Hand,
   Image as ImageIcon,
   Lock,
+  Mail,
   Maximize2,
   Minimize2,
   Minus,
@@ -28,6 +30,7 @@ import {
 } from 'lucide-react';
 import { BrushDrawer } from './components/BrushDrawer';
 import { CanvasStage, type ViewportState } from './components/CanvasStage';
+import { CardDrawer } from './components/CardDrawer';
 import { CoupletDrawer } from './components/CoupletDrawer';
 import { GalleryShareModal } from './components/GalleryShareModal';
 import { PaperDrawer } from './components/PaperDrawer';
@@ -36,7 +39,9 @@ import { SplitReferencePane } from './components/SplitReferencePane';
 import { TextFontDrawer } from './components/TextFontDrawer';
 import {
   BRUSH_PRESETS,
+  CARD_SHAPES,
   DEFAULT_BRUSH,
+  DEFAULT_CARD,
   DEFAULT_COUPLET,
   DEFAULT_PAPER,
   DEFAULT_PREFS,
@@ -58,6 +63,9 @@ import type {
   AppPreferences,
   ArtworkItem,
   BrushSettings,
+  CardSettings,
+  CardShape,
+  CardSide,
   CoupletPiece,
   CoupletSettings,
   CoupletSlot,
@@ -73,6 +81,7 @@ import type {
 import { convertScript } from './utils/converter';
 import {
   createThumbnail,
+  renderCardExportCanvas,
   renderCompositeCanvas,
   renderCoupletExportCanvas,
 } from './utils/exportArtwork';
@@ -90,7 +99,7 @@ import {
   savePersistedSettings,
 } from './utils/storage';
 
-type ActivePanel = 'brush' | 'paper' | 'text' | 'couplet' | 'settings' | null;
+type ActivePanel = 'brush' | 'paper' | 'text' | 'couplet' | 'card' | 'settings' | null;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -112,6 +121,11 @@ const createEmptyCoupletHistory = (): Record<CoupletSlot, StrokeHistoryBucket> =
   right: EMPTY_BUCKET,
   left: EMPTY_BUCKET,
   top: EMPTY_BUCKET,
+});
+
+const createEmptyCardHistory = (): Record<CardSide, StrokeHistoryBucket> => ({
+  front: EMPTY_BUCKET,
+  back: EMPTY_BUCKET,
 });
 
 export function App() {
@@ -173,13 +187,17 @@ export function App() {
     return saved;
   });
 
-  // Workspace Mode (臨摹練字 vs 寫春聯模式) & Spring Couplet State
+  // Workspace Mode (臨摹練字 / 寫春聯 / 寫卡片明信片) & Couplet / Card State
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(
     () => initialSettings?.workspaceMode ?? 'practice'
   );
   const [couplet, setCouplet] = useState<CoupletSettings>(() => ({
     ...DEFAULT_COUPLET,
     ...initialSettings?.couplet,
+  }));
+  const [card, setCard] = useState<CardSettings>(() => ({
+    ...DEFAULT_CARD,
+    ...initialSettings?.card,
   }));
 
   // Per-slot Spring Couplet atomic stroke + undo/redo history
@@ -188,6 +206,14 @@ export function App() {
   >(createEmptyCoupletHistory);
   const [coupletStageSizes, setCoupletStageSizes] = useState<
     Partial<Record<CoupletSlot, { width: number; height: number }>>
+  >({});
+
+  // Per-side Card / Postcard atomic stroke + undo/redo history (Front & Back)
+  const [cardHistory, setCardHistory] = useState<
+    Record<CardSide, StrokeHistoryBucket>
+  >(createEmptyCardHistory);
+  const [cardStageSizes, setCardStageSizes] = useState<
+    Partial<Record<CardSide, { width: number; height: number }>>
   >({});
 
   const activeCoupletSlot: CoupletSlot =
@@ -263,8 +289,8 @@ export function App() {
 
   // Persist settings automatically
   useEffect(() => {
-    savePersistedSettings({ brush, paper, trace, prefs, couplet, workspaceMode });
-  }, [brush, paper, trace, prefs, couplet, workspaceMode]);
+    savePersistedSettings({ brush, paper, trace, prefs, couplet, card, workspaceMode });
+  }, [brush, paper, trace, prefs, couplet, card, workspaceMode]);
 
   const handleSwitchWorkspaceMode = useCallback(
     (nextMode: WorkspaceMode) => {
@@ -283,6 +309,16 @@ export function App() {
           }));
         }
         showToast('已進入寫春聯模式（共用所有紙張與自訂背景）');
+      } else if (nextMode === 'card') {
+        const currentMeta = PAPER_MATERIALS.find((m) => m.id === paper.material);
+        if (currentMeta?.isCoupletPaper) {
+          setPaper((p) => ({
+            ...p,
+            material: 'ivory',
+            gridColor: '#78909c',
+          }));
+        }
+        showToast('已進入卡片 / 明信片模式（支援正反面與多種造型）');
       } else {
         showToast('已返回臨摹練字模式');
       }
@@ -635,6 +671,14 @@ export function App() {
     [coupletHistory]
   );
 
+  const cardStrokes = useMemo<Record<CardSide, StrokeRecord[]>>(
+    () => ({
+      front: cardHistory.front.strokes,
+      back: cardHistory.back.strokes,
+    }),
+    [cardHistory]
+  );
+
   const totalPages = useMemo(() => {
     const maxStrokePage = Object.entries(pagesHistory).reduce(
       (max, [k, bucket]) =>
@@ -647,10 +691,13 @@ export function App() {
   const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
 
   const isCoupletMode = workspaceMode === 'couplet';
+  const isCardMode = workspaceMode === 'card';
 
   const activeBucket = isCoupletMode
     ? coupletHistory[activeCoupletSlot] ?? EMPTY_BUCKET
-    : pagesHistory[safePageIndex] ?? EMPTY_BUCKET;
+    : isCardMode
+      ? cardHistory[card.activeSide] ?? EMPTY_BUCKET
+      : pagesHistory[safePageIndex] ?? EMPTY_BUCKET;
 
   const currentStrokes = activeBucket.strokes;
   const currentUndoStack = activeBucket.undo;
@@ -665,16 +712,20 @@ export function App() {
     coupletHistory.right.strokes.length > 0 ||
     coupletHistory.left.strokes.length > 0 ||
     coupletHistory.top.strokes.length > 0;
+  const hasAnyCardStrokes =
+    cardHistory.front.strokes.length > 0 || cardHistory.back.strokes.length > 0;
 
   const canClearAnything = isCoupletMode
     ? couplet.layout === 'set'
       ? hasAnyCoupletStrokes
       : currentStrokes.length > 0
-    : hasAnyPracticeStrokes ||
-      manualPageCount > 1 ||
-      pageIndex > 0 ||
-      Math.abs(scrollPos.x) > 4 ||
-      Math.abs(scrollPos.y) > 4;
+    : isCardMode
+      ? hasAnyCardStrokes
+      : hasAnyPracticeStrokes ||
+        manualPageCount > 1 ||
+        pageIndex > 0 ||
+        Math.abs(scrollPos.x) > 4 ||
+        Math.abs(scrollPos.y) > 4;
 
   const handleCommitStroke = useCallback(
     (stroke: StrokeRecord) => {
@@ -697,6 +748,26 @@ export function App() {
         return;
       }
 
+      if (isCardMode) {
+        const side = card.activeSide;
+        setCardStageSizes((prev) => ({
+          ...prev,
+          [side]: { width: stageSize.width, height: stageSize.height },
+        }));
+        setCardHistory((prev) => {
+          const cur = prev[side] ?? EMPTY_BUCKET;
+          return {
+            ...prev,
+            [side]: {
+              strokes: [...cur.strokes, stroke],
+              undo: [...cur.undo.slice(-49), cur.strokes],
+              redo: [],
+            },
+          };
+        });
+        return;
+      }
+
       setPagesHistory((prev) => {
         const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
         return {
@@ -709,7 +780,15 @@ export function App() {
         };
       });
     },
-    [isCoupletMode, activeCoupletSlot, stageSize.width, stageSize.height, safePageIndex]
+    [
+      isCoupletMode,
+      isCardMode,
+      activeCoupletSlot,
+      card.activeSide,
+      stageSize.width,
+      stageSize.height,
+      safePageIndex,
+    ]
   );
 
   const handleDeleteStrokes = useCallback(
@@ -733,6 +812,24 @@ export function App() {
         return;
       }
 
+      if (isCardMode) {
+        const side = card.activeSide;
+        setCardHistory((prev) => {
+          const cur = prev[side] ?? EMPTY_BUCKET;
+          const next = cur.strokes.filter((s) => !idSet.has(s.id));
+          if (next.length === cur.strokes.length) return prev;
+          return {
+            ...prev,
+            [side]: {
+              strokes: next,
+              undo: [...cur.undo.slice(-49), cur.strokes],
+              redo: [],
+            },
+          };
+        });
+        return;
+      }
+
       setPagesHistory((prev) => {
         const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
         const next = cur.strokes.filter((s) => !idSet.has(s.id));
@@ -747,7 +844,7 @@ export function App() {
         };
       });
     },
-    [isCoupletMode, activeCoupletSlot, safePageIndex]
+    [isCoupletMode, isCardMode, activeCoupletSlot, card.activeSide, safePageIndex]
   );
 
   const handleUndo = useCallback(() => {
@@ -759,6 +856,24 @@ export function App() {
         return {
           ...prev,
           [activeCoupletSlot]: {
+            strokes: previous,
+            undo: cur.undo.slice(0, -1),
+            redo: [...cur.redo.slice(-49), cur.strokes],
+          },
+        };
+      });
+      return;
+    }
+
+    if (isCardMode) {
+      const side = card.activeSide;
+      setCardHistory((prev) => {
+        const cur = prev[side] ?? EMPTY_BUCKET;
+        if (cur.undo.length === 0) return prev;
+        const previous = cur.undo[cur.undo.length - 1];
+        return {
+          ...prev,
+          [side]: {
             strokes: previous,
             undo: cur.undo.slice(0, -1),
             redo: [...cur.redo.slice(-49), cur.strokes],
@@ -781,7 +896,7 @@ export function App() {
         },
       };
     });
-  }, [isCoupletMode, activeCoupletSlot, safePageIndex]);
+  }, [isCoupletMode, isCardMode, activeCoupletSlot, card.activeSide, safePageIndex]);
 
   const handleRedo = useCallback(() => {
     if (isCoupletMode) {
@@ -792,6 +907,24 @@ export function App() {
         return {
           ...prev,
           [activeCoupletSlot]: {
+            strokes: next,
+            undo: [...cur.undo.slice(-49), cur.strokes],
+            redo: cur.redo.slice(0, -1),
+          },
+        };
+      });
+      return;
+    }
+
+    if (isCardMode) {
+      const side = card.activeSide;
+      setCardHistory((prev) => {
+        const cur = prev[side] ?? EMPTY_BUCKET;
+        if (cur.redo.length === 0) return prev;
+        const next = cur.redo[cur.redo.length - 1];
+        return {
+          ...prev,
+          [side]: {
             strokes: next,
             undo: [...cur.undo.slice(-49), cur.strokes],
             redo: cur.redo.slice(0, -1),
@@ -814,9 +947,9 @@ export function App() {
         },
       };
     });
-  }, [isCoupletMode, activeCoupletSlot, safePageIndex]);
+  }, [isCoupletMode, isCardMode, activeCoupletSlot, card.activeSide, safePageIndex]);
 
-  // Clear current page/couplet AND reset its undo/redo history so stylus undo never resurrects cleared artwork
+  // Clear current page/couplet/card-side AND reset its undo/redo history so stylus undo never resurrects cleared artwork
   const handleClear = useCallback(() => {
     setClearMenuOpen(false);
     if (currentStrokes.length === 0) return;
@@ -824,7 +957,9 @@ export function App() {
       window.confirm(
         isCoupletMode
           ? '確定要清空目前這張春聯上的所有筆跡嗎？（清除後無法復原）'
-          : '確定要清空本頁畫布上的所有筆跡嗎？（清除後無法復原）'
+          : isCardMode
+            ? `確定要清空卡片${card.activeSide === 'front' ? '正面' : '背面'}的所有筆跡嗎？（清除後無法復原）`
+            : '確定要清空本頁畫布上的所有筆跡嗎？（清除後無法復原）'
       )
     ) {
       if (isCoupletMode) {
@@ -833,6 +968,15 @@ export function App() {
           [activeCoupletSlot]: EMPTY_BUCKET,
         }));
         showToast('已清空目前春聯筆跡');
+        return;
+      }
+
+      if (isCardMode) {
+        setCardHistory((prev) => ({
+          ...prev,
+          [card.activeSide]: EMPTY_BUCKET,
+        }));
+        showToast(`已清空卡片${card.activeSide === 'front' ? '正面' : '背面'}筆跡`);
         return;
       }
 
@@ -847,14 +991,16 @@ export function App() {
     }
   }, [
     isCoupletMode,
+    isCardMode,
     activeCoupletSlot,
+    card.activeSide,
     currentStrokes.length,
     safePageIndex,
     paper.layoutMode,
     showToast,
   ]);
 
-  // Clear ALL pages (or full 3-piece couplet set) and reset to page 1 from scratch
+  // Clear ALL pages (or full couplet set / both card sides) and reset from scratch
   const handleClearAllPages = useCallback(() => {
     setClearMenuOpen(false);
     if (isCoupletMode) {
@@ -867,6 +1013,20 @@ export function App() {
         setCoupletHistory(createEmptyCoupletHistory());
         setViewport(DEFAULT_VIEWPORT);
         showToast('已清除全部春聯並重新開始');
+      }
+      return;
+    }
+
+    if (isCardMode) {
+      if (!hasAnyCardStrokes) return;
+      if (
+        window.confirm(
+          '確定要清除卡片正面與背面的所有筆跡並重新開始嗎？此操作無法復原。'
+        )
+      ) {
+        setCardHistory(createEmptyCardHistory());
+        setViewport(DEFAULT_VIEWPORT);
+        showToast('已清除卡片正反兩面並重新開始');
       }
       return;
     }
@@ -895,7 +1055,9 @@ export function App() {
     }
   }, [
     isCoupletMode,
+    isCardMode,
     hasAnyCoupletStrokes,
+    hasAnyCardStrokes,
     hasAnyPracticeStrokes,
     manualPageCount,
     pageIndex,
@@ -971,6 +1133,19 @@ export function App() {
         );
         return canvas.toDataURL('image/png');
       }
+      if (isCardMode) {
+        const canvas = renderCardExportCanvas(
+          width,
+          height,
+          paper,
+          trace,
+          card,
+          cardStrokes,
+          cardStageSizes,
+          options
+        );
+        return canvas.toDataURL('image/png');
+      }
       const sx = paper.layoutMode === 'scroll' ? scrollPos.x : 0;
       const sy = paper.layoutMode === 'scroll' ? scrollPos.y : 0;
       const canvas = renderCompositeCanvas(
@@ -990,11 +1165,15 @@ export function App() {
     [
       stageSize,
       isCoupletMode,
+      isCardMode,
       paper,
       trace,
       couplet,
       coupletStrokes,
       coupletStageSizes,
+      card,
+      cardStrokes,
+      cardStageSizes,
       displayText,
       currentStrokes,
       pageIndex,
@@ -1018,24 +1197,36 @@ export function App() {
             coupletStageSizes,
             options
           )
-        : renderCompositeCanvas(
-            width,
-            height,
-            paper,
-            trace,
-            displayText,
-            currentStrokes,
-            options,
-            pageIndex,
-            sx,
-            sy
-          );
+        : isCardMode
+          ? renderCardExportCanvas(
+              width,
+              height,
+              paper,
+              trace,
+              card,
+              cardStrokes,
+              cardStageSizes,
+              options
+            )
+          : renderCompositeCanvas(
+              width,
+              height,
+              paper,
+              trace,
+              displayText,
+              currentStrokes,
+              options,
+              pageIndex,
+              sx,
+              sy
+            );
       const dataUrl = canvas.toDataURL('image/png');
       const thumbnailUrl = createThumbnail(canvas);
 
       const brushMeta = BRUSH_PRESETS.find((b) => b.type === brush.type);
       const paperMeta = PAPER_MATERIALS.find((p) => p.id === paper.material);
       const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
+      const cardShapeMeta = CARD_SHAPES.find((s) => s.id === card.shape);
 
       const item: ArtworkItem = {
         id: crypto.randomUUID(),
@@ -1050,19 +1241,25 @@ export function App() {
             ? couplet.layout === 'diamond'
               ? '45° 斗方春聯'
               : '三件套春聯'
-            : gridMeta?.label ?? paper.gridType,
+            : isCardMode
+              ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'} · ${cardShapeMeta?.label ?? card.shape}`
+              : gridMeta?.label ?? paper.gridType,
           textSnippet: isCoupletMode
             ? couplet.layout === 'diamond'
               ? couplet.diamondText
               : `${couplet.topText} · ${couplet.rightText}`
-            : displayText.slice(0, 24),
+            : isCardMode
+              ? card.frontText || card.backText.slice(0, 24)
+              : displayText.slice(0, 24),
           strokeCount: isCoupletMode
             ? couplet.layout === 'diamond'
               ? coupletStrokes.diamond.length
               : coupletStrokes.right.length +
                 coupletStrokes.left.length +
                 coupletStrokes.top.length
-            : currentStrokes.length,
+            : isCardMode
+              ? cardStrokes.front.length + cardStrokes.back.length
+              : currentStrokes.length,
         },
       };
 
@@ -1072,12 +1269,16 @@ export function App() {
     [
       stageSize,
       isCoupletMode,
+      isCardMode,
       brush.type,
       paper,
       trace,
       couplet,
       coupletStrokes,
       coupletStageSizes,
+      card,
+      cardStrokes,
+      cardStageSizes,
       displayText,
       currentStrokes,
       pageIndex,
@@ -1199,24 +1400,28 @@ export function App() {
                   ? couplet.layout === 'diamond'
                     ? '寫春聯 · 45° 斗方'
                     : '寫春聯 · 三件套'
-                  : trace.mode === 'overlay'
-                    ? '臨摹疊字'
-                    : trace.mode === 'split'
-                      ? '分割對臨'
-                      : '自由書寫'}
-                {!isCoupletMode && trace.mode !== 'free' && trace.title
+                  : isCardMode
+                    ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'} · ${
+                        CARD_SHAPES.find((s) => s.id === card.shape)?.label ?? ''
+                      } · ${card.activeSide === 'front' ? '正面' : '背面'}`
+                    : trace.mode === 'overlay'
+                      ? '臨摹疊字'
+                      : trace.mode === 'split'
+                        ? '分割對臨'
+                        : '自由書寫'}
+                {!isCoupletMode && !isCardMode && trace.mode !== 'free' && trace.title
                   ? ` · ${trace.title}`
                   : ''}
               </p>
             </div>
 
-            {/* Mode Switcher: 臨摹練字 / 寫春聯 */}
+            {/* Mode Switcher: 臨摹練字 / 寫春聯 / 卡片明信片 */}
             <div className="ml-1 sm:ml-2 flex items-center bg-stone-800 p-0.5 rounded-xl border border-stone-700/80 shrink-0">
               <button
                 type="button"
                 onClick={() => handleSwitchWorkspaceMode('practice')}
                 className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
-                  !isCoupletMode
+                  !isCoupletMode && !isCardMode
                     ? 'bg-stone-100 text-stone-900 shadow-xs'
                     : 'text-stone-300 hover:text-white'
                 }`}
@@ -1233,7 +1438,19 @@ export function App() {
                 }`}
               >
                 <Sparkles className="w-3 h-3" />
-                寫春聯
+                春聯
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspaceMode('card')}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 ${
+                  isCardMode
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-stone-300 hover:text-emerald-200'
+                }`}
+              >
+                <Mail className="w-3 h-3" />
+                卡片
               </button>
             </div>
           </div>
@@ -1294,12 +1511,20 @@ export function App() {
               className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm ${
                 isCoupletMode
                   ? 'bg-red-700 hover:bg-red-600'
-                  : 'bg-amber-600 hover:bg-amber-500'
+                  : isCardMode
+                    ? 'bg-emerald-700 hover:bg-emerald-600'
+                    : 'bg-amber-600 hover:bg-amber-500'
               }`}
             >
               <Share2 className="w-3.5 h-3.5" />
               <span className="hidden xs:inline sm:inline">
-                {isCoupletMode ? '分享春聯' : '儲存'}
+                {isCoupletMode
+                  ? '分享春聯'
+                  : isCardMode
+                    ? card.kind === 'postcard'
+                      ? '分享明信片'
+                      : '分享卡片'
+                    : '儲存'}
               </span>
             </button>
           </div>
@@ -1343,7 +1568,7 @@ export function App() {
           </button>
 
           {/* Prominent Font / Grid Size Controls (Practice Mode) */}
-          {!isCoupletMode && (
+          {!isCoupletMode && !isCardMode && (
             <div
               className={`flex items-center rounded-xl border overflow-hidden ${
                 effectiveDarkUi
@@ -1523,6 +1748,101 @@ export function App() {
                 春聯字樣
               </button>
             </>
+          ) : isCardMode ? (
+            <>
+              {/* Front / Back Quick Flip Switcher */}
+              <div
+                className={`flex items-center rounded-xl border overflow-hidden ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700'
+                    : 'bg-white border-stone-300'
+                }`}
+              >
+                {(
+                  [
+                    { id: 'front', label: '正面' },
+                    { id: 'back', label: '背面' },
+                  ] as { id: CardSide; label: string }[]
+                ).map((s) => {
+                  const active = card.activeSide === s.id;
+                  const hasStrokes = (cardStrokes[s.id]?.length ?? 0) > 0;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setCard((c) => ({ ...c, activeSide: s.id }))}
+                      className={`px-2.5 py-1 text-[11px] font-semibold transition flex items-center gap-1 ${
+                        active
+                          ? 'bg-emerald-700 text-white'
+                          : 'hover:bg-emerald-500/15'
+                      }`}
+                    >
+                      <span>{s.label}</span>
+                      {hasStrokes && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            active ? 'bg-emerald-200' : 'bg-emerald-500'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 1-Tap Flip Shortcut */}
+              <button
+                type="button"
+                onClick={() =>
+                  setCard((c) => ({
+                    ...c,
+                    activeSide: c.activeSide === 'front' ? 'back' : 'front',
+                  }))
+                }
+                className={`p-1.5 rounded-xl border transition ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                    : 'bg-white border-stone-300 hover:bg-stone-50'
+                }`}
+                title="翻面（切換正面 / 背面）"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Quick Shape Selector */}
+              <select
+                value={card.shape}
+                onChange={(e) =>
+                  setCard((c) => ({ ...c, shape: e.target.value as CardShape }))
+                }
+                className={`px-2 py-1 rounded-xl border text-[11px] font-semibold outline-none cursor-pointer ${
+                  effectiveDarkUi
+                    ? 'bg-stone-800 border-stone-700 text-stone-100'
+                    : 'bg-white border-stone-300 text-stone-700'
+                }`}
+                title="快速切換卡片形狀"
+              >
+                {CARD_SHAPES.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => togglePanel('card')}
+                className={`px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                  activePanel === 'card'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : effectiveDarkUi
+                      ? 'bg-stone-800 border-stone-700 hover:bg-stone-700'
+                      : 'bg-white border-stone-300 hover:bg-stone-50'
+                }`}
+              >
+                卡片樣式
+              </button>
+            </>
           ) : (
             <>
               <div
@@ -1687,7 +2007,7 @@ export function App() {
           </button>
         )}
 
-        {!isCoupletMode && trace.mode === 'split' && (
+        {!isCoupletMode && !isCardMode && trace.mode === 'split' && (
           <SplitReferencePane
             trace={trace}
             paper={paper}
@@ -1698,6 +2018,7 @@ export function App() {
         <CanvasStage
           workspaceMode={workspaceMode}
           couplet={couplet}
+          card={card}
           brush={brush}
           paper={paper}
           trace={trace}
@@ -1791,12 +2112,16 @@ export function App() {
                     : activePanel === 'paper'
                       ? isCoupletMode
                         ? '春聯紙材與自訂背景'
-                        : '紙張、格線與排版'
+                        : isCardMode
+                          ? '卡片紙材與照片封面'
+                          : '紙張、格線與排版'
                       : activePanel === 'couplet'
                         ? '寫春聯版式與字樣'
-                        : activePanel === 'text'
-                          ? '字帖、經典與多字體'
-                          : '設定'}
+                        : activePanel === 'card'
+                          ? '卡片、明信片與造型設計'
+                          : activePanel === 'text'
+                            ? '字帖、經典與多字體'
+                            : '設定'}
                 </h2>
                 <button
                   type="button"
@@ -1839,6 +2164,19 @@ export function App() {
                       top: coupletStrokes.top.length,
                     }}
                     onChangeCouplet={setCouplet}
+                    onChangePaper={setPaper}
+                    onOpenPaperDrawer={() => setActivePanel('paper')}
+                  />
+                )}
+                {activePanel === 'card' && (
+                  <CardDrawer
+                    card={card}
+                    paper={paper}
+                    strokeCounts={{
+                      front: cardStrokes.front.length,
+                      back: cardStrokes.back.length,
+                    }}
+                    onChangeCard={setCard}
                     onChangePaper={setPaper}
                     onOpenPaperDrawer={() => setActivePanel('paper')}
                   />
@@ -1957,7 +2295,7 @@ export function App() {
           >
             <Grid3X3 className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">
-              {isCoupletMode
+              {isCoupletMode || isCardMode
                 ? paper.material === 'custom'
                   ? '自訂紙面'
                   : (PAPER_MATERIALS.find((m) => m.id === paper.material)?.label ?? '紙張')
@@ -1965,7 +2303,7 @@ export function App() {
             </span>
           </button>
 
-          {/* Text / Couplet Button */}
+          {/* Text / Couplet / Card Button */}
           {isCoupletMode ? (
             <button
               type="button"
@@ -1978,6 +2316,19 @@ export function App() {
             >
               <ScrollText className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">春聯</span>
+            </button>
+          ) : isCardMode ? (
+            <button
+              type="button"
+              onClick={() => togglePanel('card')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
+                activePanel === 'card'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                  : dockBtnInactive
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">卡片</span>
             </button>
           ) : (
             <button
@@ -2017,14 +2368,20 @@ export function App() {
                   <Trash2 className="w-3.5 h-3.5 shrink-0" />
                   <div className="min-w-0">
                     <div>
-                      {isCoupletMode ? '刪除目前春聯筆跡' : '刪除整頁筆跡'}
+                      {isCoupletMode
+                        ? '刪除目前春聯筆跡'
+                        : isCardMode
+                          ? `刪除卡片${card.activeSide === 'front' ? '正面' : '背面'}筆跡`
+                          : '刪除整頁筆跡'}
                     </div>
                     <div className="text-[10px] opacity-70 font-normal">
                       {isCoupletMode
                         ? '僅清空目前這張春聯'
-                        : paper.layoutMode === 'scroll'
-                          ? '清空捲軸上的所有筆跡'
-                          : `僅清空第 ${safePageIndex + 1} 頁`}
+                        : isCardMode
+                          ? `僅清空目前${card.activeSide === 'front' ? '正面' : '背面'}`
+                          : paper.layoutMode === 'scroll'
+                            ? '清空捲軸上的所有筆跡'
+                            : `僅清空第 ${safePageIndex + 1} 頁`}
                     </div>
                   </div>
                 </button>
@@ -2044,12 +2401,16 @@ export function App() {
                     <div>
                       {isCoupletMode
                         ? '清空整套春聯重開'
-                        : '多頁全部清除重開'}
+                        : isCardMode
+                          ? '清空正反兩面重開'
+                          : '多頁全部清除重開'}
                     </div>
                     <div className="text-[10px] opacity-70 font-normal">
                       {isCoupletMode
                         ? '清除斗方與三件套所有筆跡'
-                        : `清空全部 ${totalPages} 頁並重設回第 1 頁`}
+                        : isCardMode
+                          ? '清除卡片正面與背面所有筆跡'
+                          : `清空全部 ${totalPages} 頁並重設回第 1 頁`}
                     </div>
                   </div>
                 </button>
@@ -2100,7 +2461,9 @@ export function App() {
         initialTab={modalState.tab}
         isCoupletMode={isCoupletMode}
         isCoupletSet={isCoupletMode && couplet.layout === 'set'}
-        isScrollMode={!isCoupletMode && paper.layoutMode === 'scroll'}
+        isCardMode={isCardMode}
+        isPostcard={card.kind === 'postcard'}
+        isScrollMode={!isCoupletMode && !isCardMode && paper.layoutMode === 'scroll'}
         onClose={() => setModalState((m) => ({ ...m, open: false }))}
         artworks={artworks}
         defaultTitle={
@@ -2108,7 +2471,12 @@ export function App() {
             ? couplet.layout === 'diamond'
               ? `春聯斗方_${couplet.diamondText || '福'}`
               : `新春春聯_${couplet.topText || '迎春接福'}`
-            : trace.title || '墨跡作品'
+            : isCardMode
+              ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'}_${
+                  card.frontText.trim().slice(0, 8) ||
+                  (CARD_SHAPES.find((s) => s.id === card.shape)?.shortLabel ?? '卡片')
+                }`
+              : trace.title || '墨跡作品'
         }
         onGeneratePreview={handleGeneratePreview}
         onSaveArtwork={handleSaveArtwork}

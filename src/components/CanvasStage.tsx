@@ -11,6 +11,7 @@ import {
   replayStrokes,
   StrokeDrawer,
 } from '../engine/inkEngine';
+import { renderCardComposite } from '../engine/cardRenderer';
 import {
   computeScrollTraceExtent,
   getPaperGrainField,
@@ -19,6 +20,7 @@ import {
 } from '../engine/paperRenderer';
 import type {
   BrushSettings,
+  CardSettings,
   CoupletSettings,
   EraserMode,
   PaperSettings,
@@ -39,6 +41,7 @@ export interface ViewportState {
 interface CanvasStageProps {
   workspaceMode?: WorkspaceMode;
   couplet?: CoupletSettings;
+  card?: CardSettings;
   brush: BrushSettings;
   paper: PaperSettings;
   trace: TraceSettings;
@@ -84,6 +87,7 @@ function computeMaxPanForAxis(span: number, zoom: number): number {
 export const CanvasStage: React.FC<CanvasStageProps> = ({
   workspaceMode = 'practice',
   couplet,
+  card,
   brush,
   paper,
   trace,
@@ -138,7 +142,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const lastPaperMaterialRef = useRef<string>(paper.material);
 
   const isCoupletMode = workspaceMode === 'couplet' && Boolean(couplet);
-  const isScroll = !isCoupletMode && paper.layoutMode === 'scroll';
+  const isCardMode = workspaceMode === 'card' && Boolean(card);
+  const isScroll = !isCoupletMode && !isCardMode && paper.layoutMode === 'scroll';
   const scrollAxis: 'x' | 'y' = paper.direction === 'horizontal' ? 'y' : 'x';
   const growSign: 1 | -1 =
     paper.direction === 'horizontal'
@@ -238,6 +243,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ctx.scale(dpr, dpr);
     if (isCoupletMode && couplet) {
       renderCoupletComposite(ctx, size.width, size.height, paper, trace, couplet);
+    } else if (isCardMode && card) {
+      renderCardComposite(ctx, size.width, size.height, paper, trace, card);
     } else {
       renderPaperComposite(ctx, size.width, size.height, paper, trace, displayText, {
         pageIndex,
@@ -251,6 +258,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     size.height,
     isCoupletMode,
     couplet,
+    isCardMode,
+    card,
     paper,
     trace,
     displayText,
@@ -444,7 +453,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
   }, [size.width, size.height, strokes, effScrollX, effScrollY, paper.material, redrawInkLayer]);
 
-  // Abort any in-progress stroke/gesture cleanly if workspace mode, page, or couplet slot changes mid-stroke
+  // Abort any in-progress stroke/gesture cleanly if workspace mode, page, couplet slot, or card side changes mid-stroke
   useEffect(() => {
     if (activePointerId.current === null && !activeDrawer.current) return;
     activePointerId.current = null;
@@ -457,7 +466,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     lassoPoints.current = [];
     clearActiveCanvas();
     clearOverlay();
-  }, [workspaceMode, pageIndex, couplet?.layout, couplet?.activePiece, clearActiveCanvas, clearOverlay]);
+  }, [
+    workspaceMode,
+    pageIndex,
+    couplet?.layout,
+    couplet?.activePiece,
+    card?.activeSide,
+    card?.shape,
+    clearActiveCanvas,
+    clearOverlay,
+  ]);
 
   // Repaint canvases when returning from background / bfcache on tablets (iPadOS / Android)
   useEffect(() => {

@@ -2,6 +2,9 @@ import type {
   AppPreferences,
   BrushSettings,
   BrushType,
+  CardSettings,
+  CardShape,
+  CardStampMotif,
   CoupletSettings,
   GridType,
   InkFinish,
@@ -555,4 +558,92 @@ export const DEFAULT_PREFS: AppPreferences = {
   lastDarkPaper: 'darkSlate',
   lightPaperBrushColor: '#1c1917',
   darkPaperBrushColor: '#f5f5f4',
+};
+
+/* ==================== Card & Postcard Presets ==================== */
+
+export interface CardShapeMeta {
+  id: CardShape;
+  label: string;
+  shortLabel: string;
+  /** Width / Height aspect ratio */
+  aspect: number;
+}
+
+export const CARD_SHAPES: CardShapeMeta[] = [
+  { id: 'landscape', label: '橫式明信片', shortLabel: '橫式', aspect: 1.48 },
+  { id: 'portrait', label: '直式卡片', shortLabel: '直式', aspect: 0.69 },
+  { id: 'square', label: '方形小卡', shortLabel: '方形', aspect: 1.0 },
+  { id: 'rounded', label: '圓角暖卡', shortLabel: '圓角', aspect: 1.42 },
+  { id: 'arch', label: '拱門卡片', shortLabel: '拱門', aspect: 0.72 },
+  { id: 'ticket', label: '郵票齒孔', shortLabel: '齒孔', aspect: 1.46 },
+  { id: 'scallop', label: '花邊蕾絲', shortLabel: '花邊', aspect: 1.38 },
+  { id: 'heart', label: '愛心造型', shortLabel: '愛心', aspect: 1.08 },
+  { id: 'circle', label: '圓形團卡', shortLabel: '圓形', aspect: 1.0 },
+  { id: 'bookmark', label: '書籤長卡', shortLabel: '書籤', aspect: 0.36 },
+  { id: 'hexagon', label: '六角形卡', shortLabel: '六角', aspect: 1.14 },
+];
+
+export const CARD_STAMP_OPTIONS: { id: CardStampMotif; label: string }[] = [
+  { id: 'blossom', label: '櫻花郵票' },
+  { id: 'mountain', label: '山水郵票' },
+  { id: 'heart', label: '愛心郵票' },
+  { id: 'sun', label: '朝日郵票' },
+  { id: 'seal', label: '古典紅印' },
+  { id: 'none', label: '空白郵框' },
+];
+
+export interface CardGreetingPreset {
+  name: string;
+  front: string;
+  back: string;
+}
+
+export const CARD_GREETING_PRESETS: CardGreetingPreset[] = [
+  {
+    name: '見字如晤',
+    front: '見字如晤',
+    back: '願你一切安好，\n歲月溫柔，平安順心。',
+  },
+  {
+    name: '生日快樂',
+    front: '生日快樂',
+    back: '祝你生日快樂，\n所願皆成，喜樂常伴。',
+  },
+  {
+    name: '感謝有你',
+    front: '感謝有你',
+    back: '謝謝一直以來的照顧，\n有你相伴格外溫暖。',
+  },
+  {
+    name: '旅途問候',
+    front: '旅途安好',
+    back: '把此刻的風景寄給你，\n盼早日相聚敘舊。',
+  },
+  {
+    name: '佳節祝福',
+    front: '歲歲平安',
+    back: '佳節愉快，\n願萬事勝意，闔家安康。',
+  },
+  {
+    name: '心意告白',
+    front: '滿心歡喜',
+    back: '世界很大，\n能遇見你真好。',
+  },
+];
+
+export const DEFAULT_CARD: CardSettings = {
+  kind: 'postcard',
+  shape: 'landscape',
+  activeSide: 'front',
+  borderStyle: 'minimal',
+  backLayout: 'postcard',
+  backPaper: 'same',
+  stampMotif: 'blossom',
+  showPostmark: true,
+  postmarkText: '墨跡郵局',
+  showGuide: false,
+  showTrace: true,
+  frontText: '見字如晤',
+  backText: '願你一切安好，\n平安順心。',
 };

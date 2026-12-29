@@ -52,6 +52,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
 }) => {
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const isCoupletMode = workspaceMode === 'couplet';
+  const isCardMode = workspaceMode === 'card';
   const currentMeta = PAPER_MATERIALS.find((m) => m.id === paper.material);
   const isCurrentCoupletPaper = Boolean(currentMeta?.isCoupletPaper);
   const isCurrentRegularPaper = Boolean(currentMeta && !currentMeta.isCoupletPaper);
@@ -453,7 +454,7 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
       </div>
 
       {/* Practice-only Grid, Scroll & Writing Direction Controls */}
-      {!isCoupletMode && (
+      {!isCoupletMode && !isCardMode && (
         <>
           {/* Grid Types */}
           <div>

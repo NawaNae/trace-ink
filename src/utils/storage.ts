@@ -2,6 +2,7 @@ import type {
   AppPreferences,
   ArtworkItem,
   BrushSettings,
+  CardSettings,
   CoupletSettings,
   CustomFontRecord,
   PaperSettings,
@@ -23,6 +24,7 @@ export interface PersistedSettings {
   trace: TraceSettings;
   prefs: AppPreferences;
   couplet?: CoupletSettings;
+  card?: CardSettings;
   workspaceMode?: WorkspaceMode;
 }
 

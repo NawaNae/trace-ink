@@ -1,5 +1,13 @@
 import { replayStrokes } from '../engine/inkEngine';
 import {
+  computeCardSheetRect,
+  drawCardBackdrop,
+  drawCardSheet,
+  getBookmarkEyelet,
+  resolveCardSidePaper,
+  traceCardShapePath,
+} from '../engine/cardRenderer';
+import {
   computeCoupletSheetRect,
   computeScrollTraceExtent,
   drawCoupletBackdrop,
@@ -8,6 +16,9 @@ import {
   renderPaperComposite,
 } from '../engine/paperRenderer';
 import type {
+  CardSettings,
+  CardSheetRect,
+  CardSide,
   CoupletSettings,
   CoupletSheetRect,
   CoupletSlot,
@@ -504,6 +515,224 @@ export function renderCoupletExportCanvas(
       srcStage.height,
       paper
     );
+  }
+
+  if (options.includeSeal) {
+    drawRedSeal(ctx, outW, outH, options.sealText);
+  }
+
+  return canvas;
+}
+
+/**
+ * Maps recorded stage strokes onto a target card sheet rect and clips them cleanly
+ * to the exact card silhouette path (including bookmark eyelet punch-out).
+ */
+function drawMappedCardStrokes(
+  ctx: CanvasRenderingContext2D,
+  strokes: StrokeRecord[],
+  sourceRect: CardSheetRect,
+  targetRect: CardSheetRect,
+  sourceStageWidth: number,
+  sourceStageHeight: number,
+  paper: PaperSettings,
+  card: CardSettings,
+  side: CardSide,
+  transparentEyelet: boolean
+): void {
+  if (strokes.length === 0) return;
+
+  const offW = Math.max(1, Math.round(sourceStageWidth));
+  const offH = Math.max(1, Math.round(sourceStageHeight));
+  const scale = 2;
+  const inkCanvas = document.createElement('canvas');
+  inkCanvas.width = offW * scale;
+  inkCanvas.height = offH * scale;
+  const inkCtx = inkCanvas.getContext('2d')!;
+  inkCtx.scale(scale, scale);
+  replayStrokes(inkCtx, strokes, offW, offH, 0, 0, {
+    paper: resolveCardSidePaper(paper, card, side),
+  });
+
+  const sx = targetRect.width / Math.max(1, sourceRect.width);
+  const sy = targetRect.height / Math.max(1, sourceRect.height);
+
+  ctx.save();
+  ctx.translate(targetRect.centerX, targetRect.centerY);
+  traceCardShapePath(ctx, targetRect.width, targetRect.height, card.shape, 0);
+  ctx.clip();
+  ctx.scale(sx, sy);
+  ctx.translate(-sourceRect.centerX, -sourceRect.centerY);
+  ctx.drawImage(inkCanvas, 0, 0, offW, offH);
+  ctx.restore();
+
+  if (card.shape === 'bookmark') {
+    const eyelet = getBookmarkEyelet(targetRect.width, targetRect.height);
+    ctx.save();
+    ctx.translate(targetRect.centerX, targetRect.centerY);
+    if (transparentEyelet) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(eyelet.x, eyelet.y, eyelet.r, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#25211e';
+      ctx.beginPath();
+      ctx.arc(eyelet.x, eyelet.y, eyelet.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Renders a shareable Card / Postcard PNG:
+ * - 'front' or 'back': single high-res shaped card (supports transparent die-cut PNG)
+ * - 'both': Front + Back composed together cleanly (stacked for wide cards, side-by-side for tall/square cards)
+ */
+export function renderCardExportCanvas(
+  stageWidth: number,
+  stageHeight: number,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  card: CardSettings,
+  cardStrokes: Record<CardSide, StrokeRecord[]>,
+  sideStageSizes: Partial<Record<CardSide, { width: number; height: number }>>,
+  options: ExportOptions
+): HTMLCanvasElement {
+  const mode = options.cardExportMode ?? 'both';
+  const isTransparent = Boolean(options.transparentBackground);
+
+  const drawSideIntoRect = (
+    ctx: CanvasRenderingContext2D,
+    targetRect: CardSheetRect,
+    side: CardSide
+  ) => {
+    drawCardSheet(ctx, targetRect, paper, trace, card, side, {
+      includeGuide: options.includeGrid,
+      includeTrace: options.includeTrace && card.showTrace,
+      transparentEyelet: isTransparent,
+    });
+
+    const strokes = cardStrokes[side] ?? [];
+    if (strokes.length > 0) {
+      const srcStage = sideStageSizes[side] ?? {
+        width: stageWidth,
+        height: stageHeight,
+      };
+      const srcRect = computeCardSheetRect(srcStage.width, srcStage.height, card.shape);
+      drawMappedCardStrokes(
+        ctx,
+        strokes,
+        srcRect,
+        targetRect,
+        srcStage.width,
+        srcStage.height,
+        paper,
+        card,
+        side,
+        isTransparent
+      );
+    }
+  };
+
+  if (mode === 'front' || mode === 'back') {
+    const baseRect = computeCardSheetRect(1080, 1080, card.shape);
+    const pad = isTransparent ? 44 : 84;
+    const outW = Math.round(baseRect.width + pad * 2);
+    const outH = Math.round(baseRect.height + pad * 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d')!;
+
+    if (!isTransparent) {
+      drawCardBackdrop(ctx, outW, outH);
+    }
+
+    const targetRect: CardSheetRect = {
+      x: pad,
+      y: pad,
+      width: baseRect.width,
+      height: baseRect.height,
+      centerX: outW * 0.5,
+      centerY: outH * 0.5,
+    };
+    drawSideIntoRect(ctx, targetRect, mode);
+
+    if (options.includeSeal) {
+      drawRedSeal(ctx, outW, outH, options.sealText);
+    }
+    return canvas;
+  }
+
+  // Combined Front + Back showcase
+  const sample = computeCardSheetRect(920, 920, card.shape);
+  const aspect = sample.width / Math.max(1, sample.height);
+  const stackVertically = aspect >= 1.18;
+
+  const cardW = stackVertically ? 880 : Math.min(540, Math.round(sample.width * 0.72));
+  const cardH = Math.round(cardW / aspect);
+  const padX = 72;
+  const padTop = 76;
+  const padBottom = 72;
+  const gap = stackVertically ? 84 : 72;
+  const labelOffset = 22;
+
+  const outW = stackVertically ? cardW + padX * 2 : cardW * 2 + gap + padX * 2;
+  const outH = stackVertically
+    ? cardH * 2 + gap + padTop + padBottom
+    : cardH + padTop + padBottom;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d')!;
+
+  if (!isTransparent) {
+    drawCardBackdrop(ctx, outW, outH);
+  }
+
+  const frontRect: CardSheetRect = {
+    x: padX,
+    y: padTop,
+    width: cardW,
+    height: cardH,
+    centerX: padX + cardW * 0.5,
+    centerY: padTop + cardH * 0.5,
+  };
+
+  const backRect: CardSheetRect = stackVertically
+    ? {
+        x: padX,
+        y: padTop + cardH + gap,
+        width: cardW,
+        height: cardH,
+        centerX: padX + cardW * 0.5,
+        centerY: padTop + cardH + gap + cardH * 0.5,
+      }
+    : {
+        x: padX + cardW + gap,
+        y: padTop,
+        width: cardW,
+        height: cardH,
+        centerX: padX + cardW + gap + cardW * 0.5,
+        centerY: padTop + cardH * 0.5,
+      };
+
+  drawSideIntoRect(ctx, frontRect, 'front');
+  drawSideIntoRect(ctx, backRect, 'back');
+
+  // Subtle Front / Back captions when studio backdrop is enabled
+  if (!isTransparent) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(245, 232, 210, 0.62)';
+    ctx.font = '600 18px "Noto Serif TC", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('FRONT · 正面', frontRect.centerX, frontRect.y - labelOffset);
+    ctx.fillText('BACK · 背面', backRect.centerX, backRect.y - labelOffset);
+    ctx.restore();
   }
 
   if (options.includeSeal) {

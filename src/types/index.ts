@@ -109,10 +109,55 @@ export interface PaperSettings {
   goldFlakeScale?: number;
 }
 
-export type WorkspaceMode = 'practice' | 'couplet';
+export type WorkspaceMode = 'practice' | 'couplet' | 'card';
 export type CoupletLayout = 'diamond' | 'set';
 export type CoupletPiece = 'right' | 'left' | 'top';
 export type CoupletSlot = 'diamond' | CoupletPiece;
+
+export type CardKind = 'postcard' | 'greeting';
+export type CardSide = 'front' | 'back';
+export type CardShape =
+  | 'landscape'
+  | 'portrait'
+  | 'square'
+  | 'rounded'
+  | 'arch'
+  | 'ticket'
+  | 'scallop'
+  | 'heart'
+  | 'circle'
+  | 'bookmark'
+  | 'hexagon';
+export type CardBorderStyle = 'none' | 'minimal' | 'classic' | 'dashed';
+export type CardBackLayout = 'postcard' | 'lined' | 'vertical' | 'blank';
+export type CardStampMotif = 'none' | 'blossom' | 'mountain' | 'heart' | 'sun' | 'seal';
+export type CardBackPaper = 'same' | 'ivory';
+export type CardExportMode = 'both' | 'front' | 'back';
+
+export interface CardSettings {
+  kind: CardKind;
+  shape: CardShape;
+  activeSide: CardSide;
+  borderStyle: CardBorderStyle;
+  backLayout: CardBackLayout;
+  backPaper: CardBackPaper;
+  stampMotif: CardStampMotif;
+  showPostmark: boolean;
+  postmarkText: string;
+  showGuide: boolean;
+  showTrace: boolean;
+  frontText: string;
+  backText: string;
+}
+
+export interface CardSheetRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
+}
 
 export interface CoupletSettings {
   layout: CoupletLayout;
@@ -242,4 +287,6 @@ export interface ExportOptions {
   fullScrollExport?: boolean;
   /** In couplet set mode, export the full 3-piece assembled door view vs only active strip */
   coupletExportFullSet?: boolean;
+  /** In card/postcard mode, export front+back combined, front only, or back only */
+  cardExportMode?: CardExportMode;
 }

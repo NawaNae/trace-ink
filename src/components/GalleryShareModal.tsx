@@ -3,12 +3,13 @@ import {
   BookmarkCheck,
   Download,
   Image as ImageIcon,
+  RotateCw,
   Share2,
   Stamp,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ArtworkItem, ExportOptions } from '../types';
+import type { ArtworkItem, CardExportMode, ExportOptions } from '../types';
 import { downloadDataUrl, shareArtworkImage } from '../utils/exportArtwork';
 
 interface GalleryShareModalProps {
@@ -16,6 +17,8 @@ interface GalleryShareModalProps {
   initialTab: 'share' | 'gallery';
   isCoupletMode?: boolean;
   isCoupletSet?: boolean;
+  isCardMode?: boolean;
+  isPostcard?: boolean;
   isScrollMode?: boolean;
   onClose: () => void;
   artworks: ArtworkItem[];
@@ -39,6 +42,8 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   initialTab,
   isCoupletMode = false,
   isCoupletSet = false,
+  isCardMode = false,
+  isPostcard = false,
   isScrollMode = false,
   onClose,
   artworks,
@@ -51,15 +56,22 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   const [tab, setTab] = useState<'share' | 'gallery'>(initialTab);
   const [title, setTitle] = useState(defaultTitle || '墨跡作品');
   const [options, setOptions] = useState<ExportOptions>({
-    includeGrid: !isCoupletMode,
+    includeGrid: !isCoupletMode && !isCardMode,
     includeTrace: false,
-    includeSeal: true,
+    includeSeal: !isCardMode,
     sealText: '墨跡',
     transparentBackground: true,
     fullScrollExport: true,
     coupletExportFullSet: true,
+    cardExportMode: 'both',
   });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [flipPreviewMode, setFlipPreviewMode] = useState(false);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [flipSides, setFlipSides] = useState<{ front: string | null; back: string | null }>({
+    front: null,
+    back: null,
+  });
   const [saving, setSaving] = useState(false);
   const [selectedArtwork, setSelectedArtwork] = useState<ArtworkItem | null>(
     null
@@ -68,22 +80,35 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab);
-      setTitle(defaultTitle || (isCoupletMode ? '新春春聯' : '墨跡作品'));
+      setTitle(
+        defaultTitle ||
+          (isCoupletMode ? '新春春聯' : isCardMode ? (isPostcard ? '手寫明信片' : '手寫卡片') : '墨跡作品')
+      );
+      setFlipPreviewMode(false);
+      setIsFlipped(false);
       setOptions((prev) => ({
         ...prev,
-        includeGrid: isCoupletMode ? false : prev.includeGrid,
+        includeGrid: isCoupletMode || isCardMode ? false : prev.includeGrid,
+        includeSeal: isCardMode ? false : prev.includeSeal,
         transparentBackground: prev.transparentBackground ?? true,
         fullScrollExport: isScrollMode ? (prev.fullScrollExport ?? true) : false,
         coupletExportFullSet: true,
+        cardExportMode: prev.cardExportMode ?? 'both',
       }));
     }
-  }, [open, initialTab, defaultTitle, isCoupletMode, isScrollMode]);
+  }, [open, initialTab, defaultTitle, isCoupletMode, isCardMode, isPostcard, isScrollMode]);
 
   useEffect(() => {
     if (!open || tab !== 'share') return;
     const url = onGeneratePreview(options);
     setPreviewUrl(url);
-  }, [open, tab, options, onGeneratePreview]);
+    if (isCardMode && flipPreviewMode) {
+      setFlipSides({
+        front: onGeneratePreview({ ...options, cardExportMode: 'front' }),
+        back: onGeneratePreview({ ...options, cardExportMode: 'back' }),
+      });
+    }
+  }, [open, tab, options, isCardMode, flipPreviewMode, onGeneratePreview]);
 
   if (!open) return null;
 
@@ -164,21 +189,115 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
           {tab === 'share' ? (
             <div className="space-y-4">
               {/* Preview */}
-              <div
-                className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center max-h-[38dvh]"
-                style={options.transparentBackground ? CHECKERBOARD_STYLE : undefined}
-              >
-                {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt="作品預覽"
-                    className="max-h-[38dvh] w-auto object-contain"
-                  />
-                ) : (
-                  <div className="py-16 text-xs text-stone-400">
-                    產生預覽中...
+              <div className="space-y-2">
+                {isCardMode && (
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200">
+                      {(
+                        [
+                          { id: 'both', label: '正反面合圖' },
+                          { id: 'front', label: '僅正面' },
+                          { id: 'back', label: '僅背面' },
+                        ] as { id: CardExportMode; label: string }[]
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setFlipPreviewMode(false);
+                            setOptions({ ...options, cardExportMode: m.id });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                            !flipPreviewMode && (options.cardExportMode ?? 'both') === m.id
+                              ? 'bg-emerald-700 text-white shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlipPreviewMode((v) => !v);
+                        setIsFlipped(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1 ${
+                        flipPreviewMode
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-stone-700 border-stone-200 hover:border-amber-400'
+                      }`}
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      {flipPreviewMode ? '返回匯出預覽' : '3D 翻面預覽'}
+                    </button>
                   </div>
                 )}
+
+                <div
+                  className="relative rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center max-h-[38dvh] min-h-[190px]"
+                  style={options.transparentBackground ? CHECKERBOARD_STYLE : undefined}
+                >
+                  {isCardMode && flipPreviewMode ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsFlipped((f) => !f)}
+                      className="w-full h-full py-4 px-3 flex flex-col items-center justify-center gap-2 cursor-pointer"
+                      style={{ perspective: '1100px' }}
+                      title="點擊翻轉正面 / 背面"
+                    >
+                      <div
+                        className="relative w-full max-w-[360px] h-[28dvh] transition-transform duration-500"
+                        style={{
+                          transformStyle: 'preserve-3d',
+                          transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)',
+                        }}
+                      >
+                        <div
+                          className="absolute inset-0 flex items-center justify-center"
+                          style={{ backfaceVisibility: 'hidden' }}
+                        >
+                          {flipSides.front && (
+                            <img
+                              src={flipSides.front}
+                              alt="卡片正面"
+                              className="max-h-full max-w-full object-contain drop-shadow-md"
+                            />
+                          )}
+                        </div>
+                        <div
+                          className="absolute inset-0 flex items-center justify-center"
+                          style={{
+                            backfaceVisibility: 'hidden',
+                            transform: 'rotateY(180deg)',
+                          }}
+                        >
+                          {flipSides.back && (
+                            <img
+                              src={flipSides.back}
+                              alt="卡片背面"
+                              className="max-h-full max-w-full object-contain drop-shadow-md"
+                            />
+                          )}
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-stone-900/75 text-amber-100 text-[11px] font-medium">
+                        {isFlipped ? '目前：背面（點擊翻回正面）' : '目前：正面（點擊翻看背面）'}
+                      </span>
+                    </button>
+                  ) : previewUrl ? (
+                    <img
+                      src={previewUrl}
+                      alt="作品預覽"
+                      className="max-h-[38dvh] w-auto object-contain"
+                    />
+                  ) : (
+                    <div className="py-16 text-xs text-stone-400">
+                      產生預覽中...
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Title & Options */}
@@ -226,7 +345,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                   />
                   背景透明（PNG 去背）
                 </label>
-                {isScrollMode && !isCoupletMode && (
+                {isScrollMode && !isCoupletMode && !isCardMode && (
                   <label className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-3 py-2 rounded-xl border border-sky-200 font-semibold">
                     <input
                       type="checkbox"
@@ -267,7 +386,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     }
                     className="accent-stone-900"
                   />
-                  {isCoupletMode ? '保留輔助線' : '保留格線'}
+                  {isCoupletMode || isCardMode ? '保留輔助線' : '保留格線'}
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
                   <input
@@ -310,11 +429,19 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                   className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold transition ${
                     isCoupletMode
                       ? 'bg-red-700 hover:bg-red-800 text-amber-50'
-                      : 'bg-stone-900 hover:bg-stone-800 text-amber-50'
+                      : isCardMode
+                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                        : 'bg-stone-900 hover:bg-stone-800 text-amber-50'
                   }`}
                 >
                   <Share2 className="w-4 h-4" />
-                  {isCoupletMode ? '分享春聯' : '分享作品'}
+                  {isCoupletMode
+                    ? '分享春聯'
+                    : isCardMode
+                      ? isPostcard
+                        ? '分享明信片'
+                        : '分享卡片'
+                      : '分享作品'}
                 </button>
                 <button
                   type="button"
