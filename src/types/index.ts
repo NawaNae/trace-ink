@@ -236,6 +236,10 @@ export interface ExportOptions {
   includeTrace: boolean;
   includeSeal: boolean;
   sealText: string;
+  /** Export with transparent background (default: true) */
+  transparentBackground?: boolean;
+  /** In infinite scroll mode, export the full scroll extent instead of only the visible viewport */
+  fullScrollExport?: boolean;
   /** In couplet set mode, export the full 3-piece assembled door view vs only active strip */
   coupletExportFullSet?: boolean;
 }

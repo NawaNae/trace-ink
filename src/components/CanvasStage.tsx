@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Move } from 'lucide-react';
 import {
   applyPigmentFinishPass,
   doesLassoHitStroke,
@@ -71,6 +72,15 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+/**
+ * Maximum pan distance from center along one axis so the user stays within
+ * the writable canvas frame (with a small 28px breathing margin when zoomed in).
+ */
+function computeMaxPanForAxis(span: number, zoom: number): number {
+  if (span <= 0 || zoom <= 1.01) return 0;
+  return Math.max(0, (span * (zoom - 1)) * 0.5) + 28;
+}
+
 export const CanvasStage: React.FC<CanvasStageProps> = ({
   workspaceMode = 'practice',
   couplet,
@@ -105,6 +115,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hasStylusSeen, setHasStylusSeen] = useState(false);
+  const [isCrosshairDragging, setIsCrosshairDragging] = useState(false);
   const stylusBadgeElRef = useRef<HTMLDivElement>(null);
   const lastBadgeUpdateRef = useRef<number>(0);
   const stylusBadgeActiveRef = useRef<boolean>(false);
@@ -516,11 +527,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ctx.restore();
   }, [size.width, size.height]);
 
-  // Clamp pan within reasonable bounds around the sheet
+  // Clamp pan strictly around the writable canvas area (small 28px margin when zoomed in; centered at <=100%)
   const clampPan = useCallback(
     (panX: number, panY: number, zoom: number) => {
-      const maxX = Math.max(80, size.width * zoom * 0.65);
-      const maxY = Math.max(80, size.height * zoom * 0.65);
+      const maxX = computeMaxPanForAxis(size.width, zoom);
+      const maxY = computeMaxPanForAxis(size.height, zoom);
       return {
         panX: clamp(panX, -maxX, maxX),
         panY: clamp(panY, -maxY, maxY),
@@ -528,6 +539,18 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     },
     [size.width, size.height]
   );
+
+  // Keep viewport pan clamped whenever canvas resizes or zoom drops
+  useEffect(() => {
+    if (size.width <= 0 || size.height <= 0) return;
+    const clamped = clampPan(viewport.panX, viewport.panY, viewport.zoom);
+    if (
+      Math.abs(clamped.panX - viewport.panX) > 0.5 ||
+      Math.abs(clamped.panY - viewport.panY) > 0.5
+    ) {
+      onViewportChange({ zoom: viewport.zoom, ...clamped });
+    }
+  }, [size.width, size.height, viewport.zoom, viewport.panX, viewport.panY, clampPan, onViewportChange]);
 
   // Compute dynamic infinite scroll range along the active scroll axis
   const computeMaxScrollOffset = useCallback(() => {
@@ -588,22 +611,23 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const absY = Math.abs(e.deltaY);
       const primaryDelta = absY >= absX ? e.deltaY : e.deltaX;
 
-      // Continuous infinite scroll mode: wheel always advances smoothly along scroll axis
+      // Continuous infinite scroll mode: wheel advances smoothly along scroll axis (capped near content + 1.2 screens)
       if (isScroll) {
         const sp = scrollPosRef.current;
+        const maxOffset = computeMaxScrollOffset();
         if (scrollAxis === 'y') {
           const step = clamp(e.deltaY || primaryDelta, -180, 180) * 0.9;
-          onScrollPosChange({ x: 0, y: Math.max(0, sp.y + step) });
+          onScrollPosChange({ x: 0, y: clamp(sp.y + step, 0, maxOffset) });
         } else if (growSign === 1) {
           // Vertical LTR (infinite right): wheel down or swipe right advances rightward
           const raw = absX > absY ? e.deltaX : e.deltaY;
           const step = clamp(raw, -180, 180) * 0.9;
-          onScrollPosChange({ x: Math.max(0, sp.x + step), y: 0 });
+          onScrollPosChange({ x: clamp(sp.x + step, 0, maxOffset), y: 0 });
         } else {
           // Vertical RTL (infinite left): wheel down or swipe left advances leftward (more negative X)
           const raw = absX > absY ? e.deltaX : -e.deltaY;
           const step = clamp(raw, -180, 180) * 0.9;
-          onScrollPosChange({ x: Math.min(0, sp.x + step), y: 0 });
+          onScrollPosChange({ x: clamp(sp.x + step, -maxOffset, 0), y: 0 });
         }
         return;
       }
@@ -663,11 +687,85 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       paper.verticalOrder,
       totalPages,
       clampPan,
+      computeMaxScrollOffset,
       onViewportChange,
       onScrollPosChange,
       onPageStep,
     ]
   );
+
+  // Interactive 4-way crosshair drag handle (especially helpful while anti-touch lock is ON)
+  const handleCrosshairPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const target = e.currentTarget;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer IDs
+    }
+
+    setIsCrosshairDragging(true);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startPanX = viewportRef.current.panX;
+    const startPanY = viewportRef.current.panY;
+    const startScrollX = scrollPosRef.current.x;
+    const startScrollY = scrollPosRef.current.y;
+    const maxOffset = isScroll ? computeMaxScrollOffset() : 0;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const vp = viewportRef.current;
+      if (isScroll) {
+        const z = Math.max(0.5, vp.zoom);
+        if (scrollAxis === 'y') {
+          onScrollPosChange({
+            x: 0,
+            y: clamp(startScrollY - dy / z, 0, maxOffset),
+          });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(startPanX + dx, vp.panY, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: clamped.panX, panY: vp.panY });
+          }
+        } else if (growSign === 1) {
+          onScrollPosChange({
+            x: clamp(startScrollX - dx / z, 0, maxOffset),
+            y: 0,
+          });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(vp.panX, startPanY + dy, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
+          }
+        } else {
+          onScrollPosChange({
+            x: clamp(startScrollX - dx / z, -maxOffset, 0),
+            y: 0,
+          });
+          if (vp.zoom > 1.01) {
+            const clamped = clampPan(vp.panX, startPanY + dy, vp.zoom);
+            onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
+          }
+        }
+        return;
+      }
+
+      const clamped = clampPan(startPanX + dx, startPanY + dy, vp.zoom);
+      onViewportChange({ zoom: vp.zoom, ...clamped });
+    };
+
+    const onUp = () => {
+      setIsCrosshairDragging(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   // Interactive Scrollbar drag handler (works for both Continuous Scroll and Zoomed Pan)
   const handleScrollbarPointerDown = (
@@ -716,10 +814,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     const startPan = axis === 'x' ? viewportRef.current.panX : viewportRef.current.panY;
-    const maxPan =
-      axis === 'x'
-        ? Math.max(80, size.width * viewportRef.current.zoom * 0.65)
-        : Math.max(80, size.height * viewportRef.current.zoom * 0.65);
+    const maxPan = computeMaxPanForAxis(
+      axis === 'x' ? size.width : size.height,
+      viewportRef.current.zoom
+    );
+    if (maxPan <= 0) return;
 
     const onMove = (ev: PointerEvent) => {
       const delta = (axis === 'x' ? ev.clientX : ev.clientY) - startClient;
@@ -766,6 +865,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
       if (action === 'none') return null;
       if (action === 'undo') {
+        e.preventDefault();
         onUndo();
         return null;
       }
@@ -1100,20 +1200,30 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const vp = viewportRef.current;
       if (isScroll) {
         const z = Math.max(0.5, vp.zoom);
+        const maxOffset = computeMaxScrollOffset();
         if (scrollAxis === 'y') {
-          onScrollPosChange({ x: 0, y: Math.max(0, panStartRef.current.scrollY - dy / z) });
+          onScrollPosChange({
+            x: 0,
+            y: clamp(panStartRef.current.scrollY - dy / z, 0, maxOffset),
+          });
           if (vp.zoom > 1.01) {
             const clamped = clampPan(panStartRef.current.panX + dx, vp.panY, vp.zoom);
             onViewportChange({ zoom: vp.zoom, panX: clamped.panX, panY: vp.panY });
           }
         } else if (growSign === 1) {
-          onScrollPosChange({ x: Math.max(0, panStartRef.current.scrollX - dx / z), y: 0 });
+          onScrollPosChange({
+            x: clamp(panStartRef.current.scrollX - dx / z, 0, maxOffset),
+            y: 0,
+          });
           if (vp.zoom > 1.01) {
             const clamped = clampPan(vp.panX, panStartRef.current.panY + dy, vp.zoom);
             onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
           }
         } else {
-          onScrollPosChange({ x: Math.min(0, panStartRef.current.scrollX - dx / z), y: 0 });
+          onScrollPosChange({
+            x: clamp(panStartRef.current.scrollX - dx / z, -maxOffset, 0),
+            y: 0,
+          });
           if (vp.zoom > 1.01) {
             const clamped = clampPan(vp.panX, panStartRef.current.panY + dy, vp.zoom);
             onViewportChange({ zoom: vp.zoom, panX: vp.panX, panY: clamped.panY });
@@ -1420,15 +1530,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const showZoomScrollbars =
     size.width > 0 &&
     size.height > 0 &&
-    (viewport.zoom > 1.01 ||
-      Math.abs(viewport.panX) > 2 ||
-      Math.abs(viewport.panY) > 2);
+    viewport.zoom > 1.01;
 
   const showXBar = size.width > 0 && ((isScroll && scrollAxis === 'x') || showZoomScrollbars);
   const showYBar = size.height > 0 && ((isScroll && scrollAxis === 'y') || showZoomScrollbars);
+  const showCrosshairHandle = !viewportUnlocked && (showXBar || showYBar);
 
-  const maxPanX = Math.max(80, size.width * viewport.zoom * 0.65);
-  const maxPanY = Math.max(80, size.height * viewport.zoom * 0.65);
+  const maxPanX = computeMaxPanForAxis(size.width, viewport.zoom);
+  const maxPanY = computeMaxPanForAxis(size.height, viewport.zoom);
   const maxScrollOffset = isScroll ? computeMaxScrollOffset() : 1;
 
   const xThumbRatio =
@@ -1445,12 +1554,18 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       ? growSign === 1
         ? clamp(effScrollX / maxScrollOffset, 0, 1)
         : clamp(1 + effScrollX / maxScrollOffset, 0, 1)
-      : clamp(0.5 - viewport.panX / (maxPanX * 2), 0, 1);
+      : maxPanX > 0
+        ? clamp(0.5 - viewport.panX / (maxPanX * 2), 0, 1)
+        : 0.5;
 
   const normY =
     isScroll && scrollAxis === 'y'
       ? clamp(effScrollY / maxScrollOffset, 0, 1)
-      : clamp(0.5 - viewport.panY / (maxPanY * 2), 0, 1);
+      : maxPanY > 0
+        ? clamp(0.5 - viewport.panY / (maxPanY * 2), 0, 1)
+        : 0.5;
+
+  const isLockedBar = !viewportUnlocked;
 
   return (
     <div
@@ -1488,38 +1603,83 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         />
       </div>
 
-      {/* Horizontal Scrollbar (Bottom) */}
+      {/* Horizontal Scrollbar (Bottom) — enhanced visibility & grab area while touch-locked */}
       {showXBar && (
         <div
-          className="absolute bottom-1.5 left-3 right-6 h-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex items-center"
-          title="左右捲動條（可拖曳）"
+          className={`absolute bottom-1.5 left-3 z-10 rounded-full backdrop-blur-sm flex items-center touch-none transition-all ${
+            showCrosshairHandle ? 'right-18' : 'right-7'
+          } ${
+            isLockedBar
+              ? 'h-4 bg-stone-900/35 border border-white/25 shadow-sm'
+              : 'h-2.5 bg-stone-900/15'
+          }`}
+          title="左右移動條（可拖曳）"
         >
           <div
             onPointerDown={(e) => handleScrollbarPointerDown('x', e)}
-            className="absolute h-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ew-resize transition-colors"
+            className={`absolute rounded-full cursor-ew-resize transition-colors flex items-center justify-center touch-none ${
+              isLockedBar
+                ? 'h-3 bg-amber-500/90 hover:bg-amber-400 active:bg-amber-300 shadow-xs border border-stone-900/30'
+                : 'h-2 bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600'
+            }`}
             style={{
               width: `${xThumbRatio * 100}%`,
               left: `${normX * (1 - xThumbRatio) * 100}%`,
             }}
-          />
+          >
+            {isLockedBar && (
+              <span className="w-6 h-0.5 rounded-full bg-stone-900/45 pointer-events-none" />
+            )}
+          </div>
         </div>
       )}
 
-      {/* Vertical Scrollbar (Right) */}
+      {/* Vertical Scrollbar (Right) — enhanced visibility & grab area while touch-locked */}
       {showYBar && (
         <div
-          className="absolute top-3 bottom-6 right-1.5 w-2.5 rounded-full bg-stone-900/15 backdrop-blur-xs z-10 flex justify-center"
-          title="上下捲動條（可拖曳）"
+          className={`absolute top-3 right-1.5 z-10 rounded-full backdrop-blur-sm flex justify-center touch-none transition-all ${
+            showCrosshairHandle ? 'bottom-18' : 'bottom-7'
+          } ${
+            isLockedBar
+              ? 'w-4 bg-stone-900/35 border border-white/25 shadow-sm'
+              : 'w-2.5 bg-stone-900/15'
+          }`}
+          title="上下移動條（可拖曳）"
         >
           <div
             onPointerDown={(e) => handleScrollbarPointerDown('y', e)}
-            className="absolute w-2 rounded-full bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600 cursor-ns-resize transition-colors"
+            className={`absolute rounded-full cursor-ns-resize transition-colors flex items-center justify-center touch-none ${
+              isLockedBar
+                ? 'w-3 bg-amber-500/90 hover:bg-amber-400 active:bg-amber-300 shadow-xs border border-stone-900/30'
+                : 'w-2 bg-stone-700/55 hover:bg-amber-600/80 active:bg-amber-600'
+            }`}
             style={{
               height: `${yThumbRatio * 100}%`,
               top: `${normY * (1 - yThumbRatio) * 100}%`,
             }}
-          />
+          >
+            {isLockedBar && (
+              <span className="h-6 w-0.5 rounded-full bg-stone-900/45 pointer-events-none" />
+            )}
+          </div>
         </div>
+      )}
+
+      {/* Prominent 4-way Crosshair Drag Handle when touch-locked & pannable/scrollable */}
+      {showCrosshairHandle && (
+        <button
+          type="button"
+          onPointerDown={handleCrosshairPointerDown}
+          className={`absolute bottom-3 right-3 z-20 w-12 h-12 rounded-2xl flex items-center justify-center shadow-xl border-2 backdrop-blur-md touch-none cursor-move transition-transform ${
+            isCrosshairDragging
+              ? 'bg-amber-500 text-stone-950 border-amber-200 scale-105'
+              : 'bg-stone-900/85 text-amber-300 border-amber-400/75 hover:bg-stone-900 active:scale-95'
+          }`}
+          title="按住拖曳移動畫布（鎖定誤觸專用）"
+          aria-label="按住拖曳移動畫布"
+        >
+          <Move className="w-6 h-6" />
+        </button>
       )}
 
       {/* Live stylus telemetry indicator (updated via DOM ref to avoid 120Hz React re-renders) */}

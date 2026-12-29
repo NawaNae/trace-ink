@@ -16,6 +16,7 @@ interface GalleryShareModalProps {
   initialTab: 'share' | 'gallery';
   isCoupletMode?: boolean;
   isCoupletSet?: boolean;
+  isScrollMode?: boolean;
   onClose: () => void;
   artworks: ArtworkItem[];
   defaultTitle: string;
@@ -25,11 +26,20 @@ interface GalleryShareModalProps {
   onToast: (msg: string) => void;
 }
 
+const CHECKERBOARD_STYLE: React.CSSProperties = {
+  backgroundColor: '#f5f5f4',
+  backgroundImage:
+    'linear-gradient(45deg, #e7e5e4 25%, transparent 25%), linear-gradient(-45deg, #e7e5e4 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e7e5e4 75%), linear-gradient(-45deg, transparent 75%, #e7e5e4 75%)',
+  backgroundSize: '16px 16px',
+  backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+};
+
 export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   open,
   initialTab,
   isCoupletMode = false,
   isCoupletSet = false,
+  isScrollMode = false,
   onClose,
   artworks,
   defaultTitle,
@@ -45,6 +55,8 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     includeTrace: false,
     includeSeal: true,
     sealText: '墨跡',
+    transparentBackground: true,
+    fullScrollExport: true,
     coupletExportFullSet: true,
   });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -60,10 +72,12 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
       setOptions((prev) => ({
         ...prev,
         includeGrid: isCoupletMode ? false : prev.includeGrid,
+        transparentBackground: prev.transparentBackground ?? true,
+        fullScrollExport: isScrollMode ? (prev.fullScrollExport ?? true) : false,
         coupletExportFullSet: true,
       }));
     }
-  }, [open, initialTab, defaultTitle, isCoupletMode]);
+  }, [open, initialTab, defaultTitle, isCoupletMode, isScrollMode]);
 
   useEffect(() => {
     if (!open || tab !== 'share') return;
@@ -150,7 +164,10 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
           {tab === 'share' ? (
             <div className="space-y-4">
               {/* Preview */}
-              <div className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center max-h-[38dvh]">
+              <div
+                className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center max-h-[38dvh]"
+                style={options.transparentBackground ? CHECKERBOARD_STYLE : undefined}
+              >
                 {previewUrl ? (
                   <img
                     src={previewUrl}
@@ -194,7 +211,37 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-3 text-xs">
+              <div className="flex flex-wrap gap-2.5 text-xs">
+                <label className="flex items-center gap-1.5 cursor-pointer bg-amber-50 text-amber-950 px-3 py-2 rounded-xl border border-amber-300/80 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={options.transparentBackground !== false}
+                    onChange={(e) =>
+                      setOptions({
+                        ...options,
+                        transparentBackground: e.target.checked,
+                      })
+                    }
+                    className="accent-amber-600"
+                  />
+                  背景透明（PNG 去背）
+                </label>
+                {isScrollMode && !isCoupletMode && (
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-3 py-2 rounded-xl border border-sky-200 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={options.fullScrollExport !== false}
+                      onChange={(e) =>
+                        setOptions({
+                          ...options,
+                          fullScrollExport: e.target.checked,
+                        })
+                      }
+                      className="accent-sky-600"
+                    />
+                    無限捲軸整頁截圖（完整長卷）
+                  </label>
+                )}
                 {isCoupletSet && (
                   <label className="flex items-center gap-1.5 cursor-pointer bg-red-50 text-red-900 px-3 py-2 rounded-xl border border-red-200 font-semibold">
                     <input
@@ -299,6 +346,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     type="button"
                     onClick={() => setSelectedArtwork(item)}
                     className="aspect-[4/3] w-full overflow-hidden bg-stone-200/60"
+                    style={CHECKERBOARD_STYLE}
                   >
                     <img
                       src={item.thumbnailUrl}

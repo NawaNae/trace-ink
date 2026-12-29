@@ -20,6 +20,7 @@ import {
   Settings,
   Share2,
   Sparkles,
+  Trash2,
   Undo2,
   X,
   ZoomIn,
@@ -57,7 +58,6 @@ import type {
   AppPreferences,
   ArtworkItem,
   BrushSettings,
-  BrushType,
   CoupletPiece,
   CoupletSettings,
   CoupletSlot,
@@ -98,6 +98,21 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const DEFAULT_VIEWPORT: ViewportState = { zoom: 1, panX: 0, panY: 0 };
+
+interface StrokeHistoryBucket {
+  strokes: StrokeRecord[];
+  undo: StrokeRecord[][];
+  redo: StrokeRecord[][];
+}
+
+const EMPTY_BUCKET: StrokeHistoryBucket = { strokes: [], undo: [], redo: [] };
+
+const createEmptyCoupletHistory = (): Record<CoupletSlot, StrokeHistoryBucket> => ({
+  diamond: EMPTY_BUCKET,
+  right: EMPTY_BUCKET,
+  left: EMPTY_BUCKET,
+  top: EMPTY_BUCKET,
+});
 
 export function App() {
   const initialSettings = useMemo(() => loadPersistedSettings(), []);
@@ -167,31 +182,10 @@ export function App() {
     ...initialSettings?.couplet,
   }));
 
-  // Per-slot Spring Couplet strokes & undo/redo
-  const [coupletStrokes, setCoupletStrokes] = useState<
-    Record<CoupletSlot, StrokeRecord[]>
-  >({
-    diamond: [],
-    right: [],
-    left: [],
-    top: [],
-  });
-  const [coupletUndo, setCoupletUndo] = useState<
-    Record<CoupletSlot, StrokeRecord[][]>
-  >({
-    diamond: [],
-    right: [],
-    left: [],
-    top: [],
-  });
-  const [coupletRedo, setCoupletRedo] = useState<
-    Record<CoupletSlot, StrokeRecord[][]>
-  >({
-    diamond: [],
-    right: [],
-    left: [],
-    top: [],
-  });
+  // Per-slot Spring Couplet atomic stroke + undo/redo history
+  const [coupletHistory, setCoupletHistory] = useState<
+    Record<CoupletSlot, StrokeHistoryBucket>
+  >(createEmptyCoupletHistory);
   const [coupletStageSizes, setCoupletStageSizes] = useState<
     Partial<Record<CoupletSlot, { width: number; height: number }>>
   >({});
@@ -199,12 +193,13 @@ export function App() {
   const activeCoupletSlot: CoupletSlot =
     couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
 
-  // Multi-page stroke storage + per-page snapshot undo/redo
+  // Multi-page atomic stroke + per-page snapshot undo/redo history
   const [pageIndex, setPageIndex] = useState<number>(0);
   const [manualPageCount, setManualPageCount] = useState<number>(1);
-  const [pagesStrokes, setPagesStrokes] = useState<Record<number, StrokeRecord[]>>({});
-  const [undoHistory, setUndoHistory] = useState<Record<number, StrokeRecord[][]>>({});
-  const [redoHistory, setRedoHistory] = useState<Record<number, StrokeRecord[][]>>({});
+  const [pagesHistory, setPagesHistory] = useState<
+    Record<number, StrokeHistoryBucket>
+  >({});
+  const [clearMenuOpen, setClearMenuOpen] = useState<boolean>(false);
 
   // Viewport Pan/Zoom, Continuous Scroll offset & Anti-accidental-touch Lock
   const [viewport, setViewport] = useState<ViewportState>(DEFAULT_VIEWPORT);
@@ -252,14 +247,12 @@ export function App() {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  const lastDrawingBrushRef = useRef<BrushType>(
-    brush.type === 'eraser' ? 'zhongKai' : brush.type
+  // Remember full previous drawing brush settings & independent eraser size
+  const [lastDrawingBrush, setLastDrawingBrush] = useState<BrushSettings>(() =>
+    brush.type === 'eraser' ? { ...DEFAULT_BRUSH, color: brush.color } : brush
   );
-  useEffect(() => {
-    if (brush.type !== 'eraser') {
-      lastDrawingBrushRef.current = brush.type;
-    }
-  }, [brush.type]);
+  const eraserSizeRef = useRef<number>(brush.type === 'eraser' ? brush.size : 24);
+  const displayDrawingBrush = brush.type === 'eraser' ? lastDrawingBrush : brush;
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -519,6 +512,7 @@ export function App() {
       });
 
       if (prefs.autoContrastBrush) {
+        let nextColor: string | null = null;
         setBrush((b) => {
           const lum = getHexLuminance(b.color);
           if (targetDark && lum < 0.42) {
@@ -526,6 +520,7 @@ export function App() {
               getHexLuminance(prefs.darkPaperBrushColor) >= 0.42
                 ? prefs.darkPaperBrushColor
                 : '#f5f5f4';
+            nextColor = candidate;
             setPrefs((p) => ({ ...p, lightPaperBrushColor: b.color }));
             return { ...b, color: candidate };
           }
@@ -534,11 +529,15 @@ export function App() {
               getHexLuminance(prefs.lightPaperBrushColor) <= 0.58
                 ? prefs.lightPaperBrushColor
                 : '#1c1917';
+            nextColor = candidate;
             setPrefs((p) => ({ ...p, darkPaperBrushColor: b.color }));
             return { ...b, color: candidate };
           }
           return b;
         });
+        setLastDrawingBrush((prev) =>
+          nextColor ? { ...prev, color: nextColor } : prev
+        );
       }
 
       setTrace((t) => {
@@ -558,12 +557,17 @@ export function App() {
   // Remember preferred brush color per paper tone when user picks a color manually
   const handleBrushChange = useCallback(
     (next: BrushSettings) => {
-      if (next.color !== brush.color && next.type !== 'eraser') {
-        const lum = getHexLuminance(next.color);
-        if (currentPaperIsDark && lum >= 0.4) {
-          setPrefs((p) => ({ ...p, darkPaperBrushColor: next.color }));
-        } else if (!currentPaperIsDark && lum <= 0.6) {
-          setPrefs((p) => ({ ...p, lightPaperBrushColor: next.color }));
+      if (next.type === 'eraser') {
+        eraserSizeRef.current = next.size;
+      } else {
+        setLastDrawingBrush(next);
+        if (next.color !== brush.color) {
+          const lum = getHexLuminance(next.color);
+          if (currentPaperIsDark && lum >= 0.4) {
+            setPrefs((p) => ({ ...p, darkPaperBrushColor: next.color }));
+          } else if (!currentPaperIsDark && lum <= 0.6) {
+            setPrefs((p) => ({ ...p, lightPaperBrushColor: next.color }));
+          }
         }
       }
       setBrush(next);
@@ -621,31 +625,56 @@ export function App() {
     [stageSize.width, stageSize.height, paper, trace, displayText]
   );
 
+  const coupletStrokes = useMemo<Record<CoupletSlot, StrokeRecord[]>>(
+    () => ({
+      diamond: coupletHistory.diamond.strokes,
+      right: coupletHistory.right.strokes,
+      left: coupletHistory.left.strokes,
+      top: coupletHistory.top.strokes,
+    }),
+    [coupletHistory]
+  );
+
   const totalPages = useMemo(() => {
-    const maxStrokePage = Object.keys(pagesStrokes).reduce(
-      (max, k) => Math.max(max, Number(k) + 1),
+    const maxStrokePage = Object.entries(pagesHistory).reduce(
+      (max, [k, bucket]) =>
+        bucket.strokes.length > 0 ? Math.max(max, Number(k) + 1) : max,
       1
     );
     return Math.max(1, manualPageCount, traceTotalPages, maxStrokePage);
-  }, [manualPageCount, traceTotalPages, pagesStrokes]);
+  }, [manualPageCount, traceTotalPages, pagesHistory]);
 
   const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
 
   const isCoupletMode = workspaceMode === 'couplet';
 
-  const currentStrokes = useMemo(
-    () =>
-      isCoupletMode
-        ? coupletStrokes[activeCoupletSlot] ?? []
-        : pagesStrokes[safePageIndex] ?? [],
-    [isCoupletMode, coupletStrokes, activeCoupletSlot, pagesStrokes, safePageIndex]
+  const activeBucket = isCoupletMode
+    ? coupletHistory[activeCoupletSlot] ?? EMPTY_BUCKET
+    : pagesHistory[safePageIndex] ?? EMPTY_BUCKET;
+
+  const currentStrokes = activeBucket.strokes;
+  const currentUndoStack = activeBucket.undo;
+  const currentRedoStack = activeBucket.redo;
+
+  const hasAnyPracticeStrokes = useMemo(
+    () => Object.values(pagesHistory).some((b) => b.strokes.length > 0),
+    [pagesHistory]
   );
-  const currentUndoStack = isCoupletMode
-    ? coupletUndo[activeCoupletSlot] ?? []
-    : undoHistory[safePageIndex] ?? [];
-  const currentRedoStack = isCoupletMode
-    ? coupletRedo[activeCoupletSlot] ?? []
-    : redoHistory[safePageIndex] ?? [];
+  const hasAnyCoupletStrokes =
+    coupletHistory.diamond.strokes.length > 0 ||
+    coupletHistory.right.strokes.length > 0 ||
+    coupletHistory.left.strokes.length > 0 ||
+    coupletHistory.top.strokes.length > 0;
+
+  const canClearAnything = isCoupletMode
+    ? couplet.layout === 'set'
+      ? hasAnyCoupletStrokes
+      : currentStrokes.length > 0
+    : hasAnyPracticeStrokes ||
+      manualPageCount > 1 ||
+      pageIndex > 0 ||
+      Math.abs(scrollPos.x) > 4 ||
+      Math.abs(scrollPos.y) > 4;
 
   const handleCommitStroke = useCallback(
     (stroke: StrokeRecord) => {
@@ -654,29 +683,33 @@ export function App() {
           ...prev,
           [activeCoupletSlot]: { width: stageSize.width, height: stageSize.height },
         }));
-        setCoupletStrokes((prev) => {
-          const cur = prev[activeCoupletSlot] ?? [];
-          setCoupletUndo((u) => ({
-            ...u,
-            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
-          }));
-          setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
-          return { ...prev, [activeCoupletSlot]: [...cur, stroke] };
+        setCoupletHistory((prev) => {
+          const cur = prev[activeCoupletSlot] ?? EMPTY_BUCKET;
+          return {
+            ...prev,
+            [activeCoupletSlot]: {
+              strokes: [...cur.strokes, stroke],
+              undo: [...cur.undo.slice(-49), cur.strokes],
+              redo: [],
+            },
+          };
         });
         return;
       }
 
-      setPagesStrokes((prev) => {
-        const cur = prev[pageIndex] ?? [];
-        setUndoHistory((u) => ({
-          ...u,
-          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
-        }));
-        setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
-        return { ...prev, [pageIndex]: [...cur, stroke] };
+      setPagesHistory((prev) => {
+        const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
+        return {
+          ...prev,
+          [safePageIndex]: {
+            strokes: [...cur.strokes, stroke],
+            undo: [...cur.undo.slice(-49), cur.strokes],
+            redo: [],
+          },
+        };
       });
     },
-    [isCoupletMode, activeCoupletSlot, stageSize.width, stageSize.height, pageIndex]
+    [isCoupletMode, activeCoupletSlot, stageSize.width, stageSize.height, safePageIndex]
   );
 
   const handleDeleteStrokes = useCallback(
@@ -684,137 +717,192 @@ export function App() {
       if (ids.length === 0) return;
       const idSet = new Set(ids);
       if (isCoupletMode) {
-        setCoupletStrokes((prev) => {
-          const cur = prev[activeCoupletSlot] ?? [];
-          const next = cur.filter((s) => !idSet.has(s.id));
-          if (next.length === cur.length) return prev;
-          setCoupletUndo((u) => ({
-            ...u,
-            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
-          }));
-          setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
-          return { ...prev, [activeCoupletSlot]: next };
+        setCoupletHistory((prev) => {
+          const cur = prev[activeCoupletSlot] ?? EMPTY_BUCKET;
+          const next = cur.strokes.filter((s) => !idSet.has(s.id));
+          if (next.length === cur.strokes.length) return prev;
+          return {
+            ...prev,
+            [activeCoupletSlot]: {
+              strokes: next,
+              undo: [...cur.undo.slice(-49), cur.strokes],
+              redo: [],
+            },
+          };
         });
         return;
       }
 
-      setPagesStrokes((prev) => {
-        const cur = prev[pageIndex] ?? [];
-        const next = cur.filter((s) => !idSet.has(s.id));
-        if (next.length === cur.length) return prev;
-        setUndoHistory((u) => ({
-          ...u,
-          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
-        }));
-        setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
-        return { ...prev, [pageIndex]: next };
+      setPagesHistory((prev) => {
+        const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
+        const next = cur.strokes.filter((s) => !idSet.has(s.id));
+        if (next.length === cur.strokes.length) return prev;
+        return {
+          ...prev,
+          [safePageIndex]: {
+            strokes: next,
+            undo: [...cur.undo.slice(-49), cur.strokes],
+            redo: [],
+          },
+        };
       });
     },
-    [isCoupletMode, activeCoupletSlot, pageIndex]
+    [isCoupletMode, activeCoupletSlot, safePageIndex]
   );
 
   const handleUndo = useCallback(() => {
     if (isCoupletMode) {
-      setCoupletUndo((u) => {
-        const stack = u[activeCoupletSlot] ?? [];
-        if (stack.length === 0) return u;
-        const previous = stack[stack.length - 1];
-        setCoupletStrokes((prev) => {
-          const cur = prev[activeCoupletSlot] ?? [];
-          setCoupletRedo((r) => ({
-            ...r,
-            [activeCoupletSlot]: [...(r[activeCoupletSlot] ?? []).slice(-49), cur],
-          }));
-          return { ...prev, [activeCoupletSlot]: previous };
-        });
-        return { ...u, [activeCoupletSlot]: stack.slice(0, -1) };
+      setCoupletHistory((prev) => {
+        const cur = prev[activeCoupletSlot] ?? EMPTY_BUCKET;
+        if (cur.undo.length === 0) return prev;
+        const previous = cur.undo[cur.undo.length - 1];
+        return {
+          ...prev,
+          [activeCoupletSlot]: {
+            strokes: previous,
+            undo: cur.undo.slice(0, -1),
+            redo: [...cur.redo.slice(-49), cur.strokes],
+          },
+        };
       });
       return;
     }
 
-    setUndoHistory((u) => {
-      const stack = u[pageIndex] ?? [];
-      if (stack.length === 0) return u;
-      const previous = stack[stack.length - 1];
-      setPagesStrokes((prev) => {
-        const cur = prev[pageIndex] ?? [];
-        setRedoHistory((r) => ({
-          ...r,
-          [pageIndex]: [...(r[pageIndex] ?? []).slice(-49), cur],
-        }));
-        return { ...prev, [pageIndex]: previous };
-      });
-      return { ...u, [pageIndex]: stack.slice(0, -1) };
+    setPagesHistory((prev) => {
+      const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
+      if (cur.undo.length === 0) return prev;
+      const previous = cur.undo[cur.undo.length - 1];
+      return {
+        ...prev,
+        [safePageIndex]: {
+          strokes: previous,
+          undo: cur.undo.slice(0, -1),
+          redo: [...cur.redo.slice(-49), cur.strokes],
+        },
+      };
     });
-  }, [isCoupletMode, activeCoupletSlot, pageIndex]);
+  }, [isCoupletMode, activeCoupletSlot, safePageIndex]);
 
   const handleRedo = useCallback(() => {
     if (isCoupletMode) {
-      setCoupletRedo((r) => {
-        const stack = r[activeCoupletSlot] ?? [];
-        if (stack.length === 0) return r;
-        const next = stack[stack.length - 1];
-        setCoupletStrokes((prev) => {
-          const cur = prev[activeCoupletSlot] ?? [];
-          setCoupletUndo((u) => ({
-            ...u,
-            [activeCoupletSlot]: [...(u[activeCoupletSlot] ?? []).slice(-49), cur],
-          }));
-          return { ...prev, [activeCoupletSlot]: next };
-        });
-        return { ...r, [activeCoupletSlot]: stack.slice(0, -1) };
+      setCoupletHistory((prev) => {
+        const cur = prev[activeCoupletSlot] ?? EMPTY_BUCKET;
+        if (cur.redo.length === 0) return prev;
+        const next = cur.redo[cur.redo.length - 1];
+        return {
+          ...prev,
+          [activeCoupletSlot]: {
+            strokes: next,
+            undo: [...cur.undo.slice(-49), cur.strokes],
+            redo: cur.redo.slice(0, -1),
+          },
+        };
       });
       return;
     }
 
-    setRedoHistory((r) => {
-      const stack = r[pageIndex] ?? [];
-      if (stack.length === 0) return r;
-      const next = stack[stack.length - 1];
-      setPagesStrokes((prev) => {
-        const cur = prev[pageIndex] ?? [];
-        setUndoHistory((u) => ({
-          ...u,
-          [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), cur],
-        }));
-        return { ...prev, [pageIndex]: next };
-      });
-      return { ...r, [pageIndex]: stack.slice(0, -1) };
+    setPagesHistory((prev) => {
+      const cur = prev[safePageIndex] ?? EMPTY_BUCKET;
+      if (cur.redo.length === 0) return prev;
+      const next = cur.redo[cur.redo.length - 1];
+      return {
+        ...prev,
+        [safePageIndex]: {
+          strokes: next,
+          undo: [...cur.undo.slice(-49), cur.strokes],
+          redo: cur.redo.slice(0, -1),
+        },
+      };
     });
-  }, [isCoupletMode, activeCoupletSlot, pageIndex]);
+  }, [isCoupletMode, activeCoupletSlot, safePageIndex]);
 
+  // Clear current page/couplet AND reset its undo/redo history so stylus undo never resurrects cleared artwork
   const handleClear = useCallback(() => {
+    setClearMenuOpen(false);
     if (currentStrokes.length === 0) return;
     if (
       window.confirm(
         isCoupletMode
-          ? '確定要清空目前這張春聯上的所有筆跡嗎？'
-          : '確定要清空本頁畫布上的所有筆跡嗎？'
+          ? '確定要清空目前這張春聯上的所有筆跡嗎？（清除後無法復原）'
+          : '確定要清空本頁畫布上的所有筆跡嗎？（清除後無法復原）'
       )
     ) {
       if (isCoupletMode) {
-        setCoupletUndo((u) => ({
-          ...u,
-          [activeCoupletSlot]: [
-            ...(u[activeCoupletSlot] ?? []).slice(-49),
-            currentStrokes,
-          ],
+        setCoupletHistory((prev) => ({
+          ...prev,
+          [activeCoupletSlot]: EMPTY_BUCKET,
         }));
-        setCoupletRedo((r) => ({ ...r, [activeCoupletSlot]: [] }));
-        setCoupletStrokes((prev) => ({ ...prev, [activeCoupletSlot]: [] }));
         showToast('已清空目前春聯筆跡');
         return;
       }
 
-      setUndoHistory((u) => ({
-        ...u,
-        [pageIndex]: [...(u[pageIndex] ?? []).slice(-49), currentStrokes],
+      setPagesHistory((prev) => ({
+        ...prev,
+        [safePageIndex]: EMPTY_BUCKET,
       }));
-      setRedoHistory((r) => ({ ...r, [pageIndex]: [] }));
-      setPagesStrokes((prev) => ({ ...prev, [pageIndex]: [] }));
+      if (paper.layoutMode === 'scroll') {
+        setScrollPos({ x: 0, y: 0 });
+      }
       showToast('已清空本頁筆跡');
     }
-  }, [isCoupletMode, activeCoupletSlot, currentStrokes, pageIndex, showToast]);
+  }, [
+    isCoupletMode,
+    activeCoupletSlot,
+    currentStrokes.length,
+    safePageIndex,
+    paper.layoutMode,
+    showToast,
+  ]);
+
+  // Clear ALL pages (or full 3-piece couplet set) and reset to page 1 from scratch
+  const handleClearAllPages = useCallback(() => {
+    setClearMenuOpen(false);
+    if (isCoupletMode) {
+      if (!hasAnyCoupletStrokes) return;
+      if (
+        window.confirm(
+          '確定要清除整套春聯（上聯、下聯、橫批與斗方）的所有筆跡並重新開始嗎？此操作無法復原。'
+        )
+      ) {
+        setCoupletHistory(createEmptyCoupletHistory());
+        setViewport(DEFAULT_VIEWPORT);
+        showToast('已清除全部春聯並重新開始');
+      }
+      return;
+    }
+
+    if (
+      !hasAnyPracticeStrokes &&
+      manualPageCount <= 1 &&
+      pageIndex === 0 &&
+      Math.abs(scrollPos.x) <= 4 &&
+      Math.abs(scrollPos.y) <= 4
+    ) {
+      return;
+    }
+
+    if (
+      window.confirm(
+        '確定要清除所有頁面的筆跡並重設回第 1 頁重新開始嗎？此操作無法復原。'
+      )
+    ) {
+      setPagesHistory({});
+      setManualPageCount(1);
+      setPageIndex(0);
+      setScrollPos({ x: 0, y: 0 });
+      setViewport(DEFAULT_VIEWPORT);
+      showToast('已清除全部頁面並重新開始');
+    }
+  }, [
+    isCoupletMode,
+    hasAnyCoupletStrokes,
+    hasAnyPracticeStrokes,
+    manualPageCount,
+    pageIndex,
+    scrollPos.x,
+    scrollPos.y,
+    showToast,
+  ]);
 
   const handlePageStep = useCallback(
     (delta: -1 | 1) => {
@@ -858,6 +946,8 @@ export function App() {
       } else if (e.key === 'PageUp') {
         e.preventDefault();
         handlePageStep(-1);
+      } else if (e.key === 'Escape') {
+        setClearMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1015,31 +1105,42 @@ export function App() {
     }
   }, [installPrompt, showToast]);
 
-  const activeBrushMeta =
-    BRUSH_PRESETS.find((b) => b.type === brush.type) ?? BRUSH_PRESETS[0];
+  const lastDrawingBrushMeta =
+    BRUSH_PRESETS.find((b) => b.type === displayDrawingBrush.type) ?? BRUSH_PRESETS[0];
 
   const togglePanel = (panel: ActivePanel) => {
+    setClearMenuOpen(false);
     setActivePanel((cur) => (cur === panel ? null : panel));
   };
 
-  const quickToggleEraser = () => {
+  const restoreLastDrawingBrush = useCallback(() => {
+    setBrush((b) => ({
+      ...lastDrawingBrush,
+      palmRejection: b.palmRejection,
+      eraserMode: b.eraserMode,
+    }));
+  }, [lastDrawingBrush]);
+
+  const handleBrushDockClick = () => {
+    setClearMenuOpen(false);
     if (brush.type === 'eraser') {
-      const prevType = lastDrawingBrushRef.current || 'zhongKai';
-      const preset = BRUSH_PRESETS.find((b) => b.type === prevType) ?? BRUSH_PRESETS[0];
-      setBrush((b) => ({
-        ...b,
-        type: preset.type,
-        size: preset.defaultSize,
-        pressureStrength: preset.defaultPressure,
-        hardness: preset.defaultHardness,
-        opacity: preset.defaultOpacity,
-      }));
+      restoreLastDrawingBrush();
+      return;
+    }
+    togglePanel('brush');
+  };
+
+  const quickToggleEraser = () => {
+    setClearMenuOpen(false);
+    if (brush.type === 'eraser') {
+      restoreLastDrawingBrush();
     } else {
+      setLastDrawingBrush(brush);
       setBrush((b) => ({
         ...b,
         type: 'eraser',
         eraserMode: b.eraserMode || 'stroke',
-        size: 24,
+        size: eraserSizeRef.current || 24,
       }));
     }
   };
@@ -1047,7 +1148,16 @@ export function App() {
   const adjustZoom = (delta: number) => {
     setViewport((vp) => {
       const nextZoom = Math.min(3.5, Math.max(0.6, Number((vp.zoom + delta).toFixed(2))));
-      return nextZoom === 1 ? DEFAULT_VIEWPORT : { ...vp, zoom: nextZoom };
+      if (nextZoom <= 1.01) {
+        return { zoom: nextZoom, panX: 0, panY: 0 };
+      }
+      const maxX = Math.max(0, (stageSize.width * (nextZoom - 1)) * 0.5) + 28;
+      const maxY = Math.max(0, (stageSize.height * (nextZoom - 1)) * 0.5) + 28;
+      return {
+        zoom: nextZoom,
+        panX: Math.max(-maxX, Math.min(maxX, vp.panX)),
+        panY: Math.max(-maxY, Math.min(maxY, vp.panY)),
+      };
     });
   };
 
@@ -1613,7 +1723,7 @@ export function App() {
 
         {/* Floating Eraser Sub-mode Pill when Eraser is Active */}
         {brush.type === 'eraser' && !activePanel && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-2xl bg-stone-900/90 text-stone-100 border border-stone-700/80 shadow-xl backdrop-blur-md">
+          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-2xl bg-stone-900/92 text-stone-100 border border-stone-700/80 shadow-xl backdrop-blur-md">
             {(
               [
                 { id: 'stroke', label: '筆畫刪除' },
@@ -1625,7 +1735,7 @@ export function App() {
                 key={m.id}
                 type="button"
                 onClick={() => setBrush((b) => ({ ...b, eraserMode: m.id }))}
-                className={`px-3 py-1 rounded-xl text-xs font-semibold transition ${
+                className={`px-2.5 sm:px-3 py-1 rounded-xl text-xs font-semibold transition ${
                   (brush.eraserMode || 'stroke') === m.id
                     ? 'bg-amber-500 text-stone-950'
                     : 'text-stone-300 hover:text-white'
@@ -1634,6 +1744,16 @@ export function App() {
                 {m.label}
               </button>
             ))}
+            <div className="w-px h-4 bg-stone-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={restoreLastDrawingBrush}
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-stone-800 hover:bg-stone-700 text-amber-200 transition flex items-center gap-1 shrink-0"
+              title={`切回上次選用的畫筆：${lastDrawingBrushMeta.label}`}
+            >
+              <PenTool className="w-3 h-3" />
+              <span>回{lastDrawingBrushMeta.shortLabel}</span>
+            </button>
           </div>
         )}
 
@@ -1669,7 +1789,9 @@ export function App() {
                   {activePanel === 'brush'
                     ? '筆刷、金蔥銀漆與壓感'
                     : activePanel === 'paper'
-                      ? '春聯紙、宣紙與格線'
+                      ? isCoupletMode
+                        ? '春聯紙材與自訂背景'
+                        : '紙張、格線與排版'
                       : activePanel === 'couplet'
                         ? '寫春聯版式與字樣'
                         : activePanel === 'text'
@@ -1690,11 +1812,14 @@ export function App() {
                   <BrushDrawer
                     brush={brush}
                     isDarkPaper={currentPaperIsDark}
+                    lastDrawingBrushType={displayDrawingBrush.type}
+                    onReturnToDrawingBrush={restoreLastDrawingBrush}
                     onChange={handleBrushChange}
                   />
                 )}
                 {activePanel === 'paper' && (
                   <PaperDrawer
+                    workspaceMode={workspaceMode}
                     paper={paper}
                     customBgPreviewUrl={customBgPreviewUrl}
                     onChange={setPaper}
@@ -1753,33 +1878,47 @@ export function App() {
         )}
       </main>
 
+      {/* Backdrop to dismiss Clear Quick Menu */}
+      {clearMenuOpen && (
+        <div
+          className="fixed inset-0 z-25"
+          onClick={() => setClearMenuOpen(false)}
+        />
+      )}
+
       {/* Mobile-Friendly Bottom Control Dock */}
       <footer
-        className={`safe-bottom z-20 backdrop-blur-md border-t px-2.5 sm:px-3 py-2 shrink-0 ${dockBg}`}
+        className={`safe-bottom relative z-30 backdrop-blur-md border-t px-2.5 sm:px-3 py-2 shrink-0 ${dockBg}`}
       >
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
-          {/* Quick Brush Status & Button */}
+          {/* Quick Brush Status & Button (always shows remembered pen; tap while erasing to return immediately) */}
           <button
             type="button"
-            onClick={() => togglePanel('brush')}
+            onClick={handleBrushDockClick}
             className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
               activePanel === 'brush'
                 ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
-                : dockBtnInactive
+                : brush.type !== 'eraser'
+                  ? effectiveDarkUi
+                    ? 'bg-stone-800 text-stone-100 border-amber-500/50 hover:bg-stone-700'
+                    : 'bg-amber-50/70 text-stone-900 border-amber-400/80 hover:bg-amber-50'
+                  : dockBtnInactive
             }`}
+            title={
+              brush.type === 'eraser'
+                ? `點擊立即切回：${lastDrawingBrushMeta.label}`
+                : `目前筆刷：${lastDrawingBrushMeta.label}（點擊開啟設定）`
+            }
           >
             <span
               className="w-3.5 h-3.5 rounded-full border border-black/25 shrink-0"
-              style={{
-                backgroundColor:
-                  brush.type === 'eraser' ? '#f5f5f4' : brush.color,
-              }}
+              style={{ backgroundColor: displayDrawingBrush.color }}
             />
             <PenTool className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
-            <span className="truncate">{activeBrushMeta.shortLabel}</span>
+            <span className="truncate">{lastDrawingBrushMeta.shortLabel}</span>
           </button>
 
-          {/* Quick Eraser Toggle (Defaults to Stroke Eraser) */}
+          {/* Independent Quick Eraser Toggle (remembers full previous pen settings) */}
           <button
             type="button"
             onClick={quickToggleEraser}
@@ -1788,7 +1927,11 @@ export function App() {
                 ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-xs'
                 : dockBtnInactive
             }`}
-            title="快速切換橡皮擦（預設為筆畫刪除）"
+            title={
+              brush.type === 'eraser'
+                ? `再次點擊切回 ${lastDrawingBrushMeta.label}`
+                : '切換獨立橡皮擦（保留原本筆刷設定）'
+            }
           >
             <Eraser className="w-4 h-4" />
             <span className="hidden sm:inline">
@@ -1800,22 +1943,6 @@ export function App() {
                     : '筆畫擦'
                 : '橡皮擦'}
             </span>
-          </button>
-
-          {/* Quick Clear All Button (Grouped with Brush & Eraser) */}
-          <button
-            type="button"
-            onClick={handleClear}
-            disabled={currentStrokes.length === 0}
-            className={`px-2.5 py-2 rounded-2xl border transition shrink-0 flex items-center gap-1 text-xs font-semibold disabled:opacity-35 ${
-              effectiveDarkUi
-                ? 'bg-stone-800 text-red-300 border-stone-700 hover:bg-red-950/60 hover:border-red-800'
-                : 'bg-stone-50 text-red-600 border-stone-200 hover:bg-red-50 hover:border-red-300'
-            }`}
-            title="全部清除（清空本頁筆跡）"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span className="hidden sm:inline">清除</span>
           </button>
 
           {/* Paper & Grid Button */}
@@ -1867,6 +1994,89 @@ export function App() {
             </button>
           )}
 
+          {/* Clear / Delete Quick Menu Button (Grouped in Bottom Quick Dock: Current Page + Multi-page Reset) */}
+          <div className="relative shrink-0">
+            {clearMenuOpen && (
+              <div
+                className={`absolute bottom-full right-0 mb-2 w-56 rounded-2xl border shadow-2xl p-1.5 space-y-1 backdrop-blur-xl z-40 ${
+                  effectiveDarkUi
+                    ? 'bg-stone-900/98 border-stone-700 text-stone-100'
+                    : 'bg-white/98 border-stone-200 text-stone-800'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  disabled={currentStrokes.length === 0}
+                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-semibold transition disabled:opacity-35 ${
+                    effectiveDarkUi
+                      ? 'hover:bg-red-950/70 text-red-300'
+                      : 'hover:bg-red-50 text-red-600'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div>
+                      {isCoupletMode ? '刪除目前春聯筆跡' : '刪除整頁筆跡'}
+                    </div>
+                    <div className="text-[10px] opacity-70 font-normal">
+                      {isCoupletMode
+                        ? '僅清空目前這張春聯'
+                        : paper.layoutMode === 'scroll'
+                          ? '清空捲軸上的所有筆跡'
+                          : `僅清空第 ${safePageIndex + 1} 頁`}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClearAllPages}
+                  disabled={!canClearAnything}
+                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-semibold transition disabled:opacity-35 ${
+                    effectiveDarkUi
+                      ? 'hover:bg-red-900/70 text-amber-300'
+                      : 'hover:bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div>
+                      {isCoupletMode
+                        ? '清空整套春聯重開'
+                        : '多頁全部清除重開'}
+                    </div>
+                    <div className="text-[10px] opacity-70 font-normal">
+                      {isCoupletMode
+                        ? '清除斗方與三件套所有筆跡'
+                        : `清空全部 ${totalPages} 頁並重設回第 1 頁`}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActivePanel(null);
+                setClearMenuOpen((v) => !v);
+              }}
+              disabled={!canClearAnything}
+              className={`px-2.5 py-2 rounded-2xl border transition flex items-center gap-1 text-xs font-semibold disabled:opacity-35 ${
+                clearMenuOpen
+                  ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                  : effectiveDarkUi
+                    ? 'bg-stone-800 text-red-300 border-stone-700 hover:bg-red-950/60 hover:border-red-800'
+                    : 'bg-stone-50 text-red-600 border-stone-200 hover:bg-red-50 hover:border-red-300'
+              }`}
+              title="清除選單（刪除整頁筆跡 / 多頁全部清除重開）"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span className="hidden sm:inline">清除</span>
+            </button>
+          </div>
+
           {/* Mobile-style Settings Button */}
           <button
             type="button"
@@ -1890,6 +2100,7 @@ export function App() {
         initialTab={modalState.tab}
         isCoupletMode={isCoupletMode}
         isCoupletSet={isCoupletMode && couplet.layout === 'set'}
+        isScrollMode={!isCoupletMode && paper.layoutMode === 'scroll'}
         onClose={() => setModalState((m) => ({ ...m, open: false }))}
         artworks={artworks}
         defaultTitle={

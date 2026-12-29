@@ -1255,6 +1255,7 @@ export function renderPaperComposite(
   trace: TraceSettings,
   displayText: string,
   options?: {
+    includeBackground?: boolean;
     includeGrid?: boolean;
     includeTrace?: boolean;
     pageIndex?: number;
@@ -1262,13 +1263,16 @@ export function renderPaperComposite(
     scrollY?: number;
   }
 ): void {
+  const includeBackground = options?.includeBackground ?? true;
   const includeGrid = options?.includeGrid ?? true;
   const includeTrace = options?.includeTrace ?? true;
   const pageIndex = options?.pageIndex ?? 0;
   const scrollX = options?.scrollX ?? 0;
   const scrollY = options?.scrollY ?? 0;
 
-  renderPaperBackground(ctx, width, height, paper, scrollX, scrollY);
+  if (includeBackground) {
+    renderPaperBackground(ctx, width, height, paper, scrollX, scrollY);
+  }
 
   if (trace.showUnderGrid) {
     if (includeTrace) {
@@ -1644,11 +1648,15 @@ export function renderCoupletComposite(
   trace: TraceSettings,
   couplet: CoupletSettings,
   options?: {
+    includeBackdrop?: boolean;
     includeTrace?: boolean;
     includeGuide?: boolean;
   }
 ): void {
-  drawCoupletBackdrop(ctx, width, height);
+  const includeBackdrop = options?.includeBackdrop ?? true;
+  if (includeBackdrop) {
+    drawCoupletBackdrop(ctx, width, height);
+  }
 
   const rect = computeCoupletSheetRect(width, height, couplet);
   const pieceKind = couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
@@ -1678,6 +1686,7 @@ export function renderCoupletComposite(
   });
 
   // Subtle piece badge label in studio desk margin (outside the sheet)
+  if (!includeBackdrop) return;
   ctx.save();
   ctx.fillStyle = 'rgba(245, 222, 179, 0.48)';
   ctx.font = '500 12px "Noto Serif TC", sans-serif';

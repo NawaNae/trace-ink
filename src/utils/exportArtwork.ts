@@ -1,6 +1,7 @@
 import { replayStrokes } from '../engine/inkEngine';
 import {
   computeCoupletSheetRect,
+  computeScrollTraceExtent,
   drawCoupletBackdrop,
   drawCoupletPaperSheet,
   renderCoupletComposite,
@@ -76,6 +77,15 @@ function drawRedSeal(
   ctx.restore();
 }
 
+function computeSafeExportScale(width: number, height: number): number {
+  const baseScale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+  const maxDim = 8192;
+  const maxArea = 24_000_000;
+  const dimScale = Math.min(maxDim / Math.max(1, width), maxDim / Math.max(1, height));
+  const areaScale = Math.sqrt(maxArea / Math.max(1, width * height));
+  return Math.max(0.5, Math.min(baseScale, dimScale, areaScale));
+}
+
 export function renderCompositeCanvas(
   width: number,
   height: number,
@@ -88,7 +98,20 @@ export function renderCompositeCanvas(
   scrollX = 0,
   scrollY = 0
 ): HTMLCanvasElement {
-  const scale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+  const isScroll = paper.layoutMode === 'scroll';
+  if (isScroll && options.fullScrollExport) {
+    return renderFullScrollCompositeCanvas(
+      width,
+      height,
+      paper,
+      trace,
+      displayText,
+      strokes,
+      options
+    );
+  }
+
+  const scale = computeSafeExportScale(width, height);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -97,6 +120,7 @@ export function renderCompositeCanvas(
   ctx.scale(scale, scale);
 
   renderPaperComposite(ctx, width, height, paper, trace, displayText, {
+    includeBackground: !options.transparentBackground,
     includeGrid: options.includeGrid,
     includeTrace: options.includeTrace,
     pageIndex,
@@ -116,6 +140,127 @@ export function renderCompositeCanvas(
 
   if (options.includeSeal) {
     drawRedSeal(ctx, width, height, options.sealText);
+  }
+
+  return canvas;
+}
+
+/**
+ * Exports the entire written/traced length of an infinite scroll document
+ * without viewport clipping, aligning tiles pixel-for-pixel with the live canvas.
+ */
+function renderFullScrollCompositeCanvas(
+  stageWidth: number,
+  stageHeight: number,
+  paper: PaperSettings,
+  trace: TraceSettings,
+  displayText: string,
+  strokes: StrokeRecord[],
+  options: ExportOptions
+): HTMLCanvasElement {
+  const scrollAxis: 'x' | 'y' = paper.direction === 'horizontal' ? 'y' : 'x';
+  const growSign: 1 | -1 =
+    paper.direction === 'horizontal'
+      ? 1
+      : (paper.verticalOrder ?? 'rtl') === 'ltr'
+        ? 1
+        : -1;
+
+  const traceExtent =
+    options.includeTrace && trace.mode === 'overlay'
+      ? computeScrollTraceExtent(stageWidth, stageHeight, paper, trace, displayText)
+      : 0;
+
+  let strokeExtent = 0;
+  for (let s = 0; s < strokes.length; s++) {
+    const stroke = strokes[s];
+    const pad = Math.max(28, stroke.brush.size * 1.5);
+    const pts = stroke.points;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const dist =
+        scrollAxis === 'y'
+          ? p.y + pad
+          : growSign === 1
+            ? p.x + pad
+            : stageWidth - p.x + pad;
+      if (dist > strokeExtent) strokeExtent = dist;
+    }
+  }
+
+  const baseSpan = scrollAxis === 'y' ? stageHeight : stageWidth;
+  const fullSpan = Math.max(
+    baseSpan,
+    Math.ceil(Math.max(traceExtent, strokeExtent + 36))
+  );
+
+  const exportW = scrollAxis === 'y' ? stageWidth : fullSpan;
+  const exportH = scrollAxis === 'y' ? fullSpan : stageHeight;
+  const startScrollX =
+    scrollAxis === 'x' && growSign === -1 ? stageWidth - exportW : 0;
+  const startScrollY = 0;
+
+  const scale = computeSafeExportScale(exportW, exportH);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(exportW * scale);
+  canvas.height = Math.round(exportH * scale);
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+
+  const includeBackground = !options.transparentBackground;
+  if (includeBackground || options.includeGrid || options.includeTrace) {
+    if (scrollAxis === 'y') {
+      for (let offsetY = 0; offsetY < exportH; offsetY += stageHeight) {
+        const sliceH = Math.min(stageHeight, exportH - offsetY);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, offsetY, stageWidth, sliceH);
+        ctx.clip();
+        ctx.translate(0, offsetY);
+        renderPaperComposite(ctx, stageWidth, stageHeight, paper, trace, displayText, {
+          includeBackground,
+          includeGrid: options.includeGrid,
+          includeTrace: options.includeTrace,
+          pageIndex: 0,
+          scrollX: 0,
+          scrollY: offsetY,
+        });
+        ctx.restore();
+      }
+    } else {
+      for (let offsetX = 0; offsetX < exportW; offsetX += stageWidth) {
+        const sliceW = Math.min(stageWidth, exportW - offsetX);
+        const sliceScrollX = startScrollX + offsetX;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(offsetX, 0, sliceW, stageHeight);
+        ctx.clip();
+        ctx.translate(offsetX, 0);
+        renderPaperComposite(ctx, stageWidth, stageHeight, paper, trace, displayText, {
+          includeBackground,
+          includeGrid: options.includeGrid,
+          includeTrace: options.includeTrace,
+          pageIndex: 0,
+          scrollX: sliceScrollX,
+          scrollY: 0,
+        });
+        ctx.restore();
+      }
+    }
+  }
+
+  const inkCanvas = document.createElement('canvas');
+  inkCanvas.width = canvas.width;
+  inkCanvas.height = canvas.height;
+  const inkCtx = inkCanvas.getContext('2d')!;
+  inkCtx.scale(scale, scale);
+  replayStrokes(inkCtx, strokes, exportW, exportH, startScrollX, startScrollY, {
+    paper,
+  });
+  ctx.drawImage(inkCanvas, 0, 0, exportW, exportH);
+
+  if (options.includeSeal) {
+    drawRedSeal(ctx, exportW, exportH, options.sealText);
   }
 
   return canvas;
@@ -204,6 +349,7 @@ export function renderCoupletExportCanvas(
     ctx.scale(scale, scale);
 
     renderCoupletComposite(ctx, width, height, paper, trace, couplet, {
+      includeBackdrop: !options.transparentBackground,
       includeTrace: options.includeTrace,
       includeGuide: options.includeGrid,
     });
@@ -230,30 +376,32 @@ export function renderCoupletExportCanvas(
   canvas.height = outH;
   const ctx = canvas.getContext('2d')!;
 
-  drawCoupletBackdrop(ctx, outW, outH);
+  if (!options.transparentBackground) {
+    drawCoupletBackdrop(ctx, outW, outH);
 
-  // Subtle traditional wooden doorway panels in the background
-  ctx.save();
-  const doorMarginX = 96;
-  const doorTop = 270;
-  const doorBottom = outH - 72;
-  const doorW = outW - doorMarginX * 2;
-  const doorH = doorBottom - doorTop;
-  ctx.strokeStyle = 'rgba(218, 178, 108, 0.14)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(doorMarginX, doorTop, doorW, doorH);
-  // Center seam of double wooden doors
-  ctx.beginPath();
-  ctx.moveTo(outW * 0.5, doorTop);
-  ctx.lineTo(outW * 0.5, doorBottom);
-  ctx.stroke();
-  // Subtle decorative door knockers (門環)
-  ctx.fillStyle = 'rgba(206, 164, 88, 0.16)';
-  ctx.beginPath();
-  ctx.arc(outW * 0.5 - 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
-  ctx.arc(outW * 0.5 + 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+    // Subtle traditional wooden doorway panels in the background
+    ctx.save();
+    const doorMarginX = 96;
+    const doorTop = 270;
+    const doorBottom = outH - 72;
+    const doorW = outW - doorMarginX * 2;
+    const doorH = doorBottom - doorTop;
+    ctx.strokeStyle = 'rgba(218, 178, 108, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(doorMarginX, doorTop, doorW, doorH);
+    // Center seam of double wooden doors
+    ctx.beginPath();
+    ctx.moveTo(outW * 0.5, doorTop);
+    ctx.lineTo(outW * 0.5, doorBottom);
+    ctx.stroke();
+    // Subtle decorative door knockers (門環)
+    ctx.fillStyle = 'rgba(206, 164, 88, 0.16)';
+    ctx.beginPath();
+    ctx.arc(outW * 0.5 - 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
+    ctx.arc(outW * 0.5 + 46, doorTop + doorH * 0.48, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Compute target rects for the 3 pieces
   const topW = 600;
@@ -366,13 +514,13 @@ export function renderCoupletExportCanvas(
 }
 
 export function createThumbnail(sourceCanvas: HTMLCanvasElement, maxWidth = 420): string {
-  const ratio = Math.min(1, maxWidth / sourceCanvas.width);
+  const ratio = Math.min(1, maxWidth / Math.max(1, sourceCanvas.width));
   const thumb = document.createElement('canvas');
-  thumb.width = Math.round(sourceCanvas.width * ratio);
-  thumb.height = Math.round(sourceCanvas.height * ratio);
+  thumb.width = Math.max(1, Math.round(sourceCanvas.width * ratio));
+  thumb.height = Math.max(1, Math.round(sourceCanvas.height * ratio));
   const ctx = thumb.getContext('2d')!;
   ctx.drawImage(sourceCanvas, 0, 0, thumb.width, thumb.height);
-  return thumb.toDataURL('image/jpeg', 0.82);
+  return thumb.toDataURL('image/png');
 }
 
 export function downloadDataUrl(dataUrl: string, filename: string): void {

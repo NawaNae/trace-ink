@@ -11,18 +11,25 @@ import type { BrushSettings, BrushType, EraserMode, InkFinish } from '../types';
 interface BrushDrawerProps {
   brush: BrushSettings;
   isDarkPaper: boolean;
+  lastDrawingBrushType?: BrushType;
+  onReturnToDrawingBrush?: () => void;
   onChange: (next: BrushSettings) => void;
 }
 
 export const BrushDrawer: React.FC<BrushDrawerProps> = ({
   brush,
   isDarkPaper,
+  lastDrawingBrushType,
+  onReturnToDrawingBrush,
   onChange,
 }) => {
   const [showOtherTone, setShowOtherTone] = useState(false);
 
+  const drawingPresets = BRUSH_PRESETS.filter((b) => b.type !== 'eraser');
   const activeMeta =
-    BRUSH_PRESETS.find((b) => b.type === brush.type) ?? BRUSH_PRESETS[0];
+    BRUSH_PRESETS.find((b) => b.type === brush.type) ?? drawingPresets[0];
+  const lastPenMeta =
+    drawingPresets.find((b) => b.type === lastDrawingBrushType) ?? drawingPresets[0];
 
   const selectBrushType = (type: BrushType) => {
     const preset = BRUSH_PRESETS.find((b) => b.type === type);
@@ -49,11 +56,28 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Brush Mode Grid */}
+      {/* Return banner when currently in independent Eraser mode */}
+      {brush.type === 'eraser' && onReturnToDrawingBrush && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 bg-amber-50 border border-amber-300/80">
+          <div className="text-xs text-amber-900">
+            <span className="font-semibold">目前為橡皮擦模式</span>
+            <span className="text-amber-700 ml-1">（上次：{lastPenMeta.shortLabel}）</span>
+          </div>
+          <button
+            type="button"
+            onClick={onReturnToDrawingBrush}
+            className="px-2.5 py-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition"
+          >
+            切回{lastPenMeta.shortLabel}
+          </button>
+        </div>
+      )}
+
+      {/* Brush Mode Grid (Eraser is an independent dock button) */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5">
-            <PenTool className="w-3.5 h-3.5" /> 筆刷與材質 ({BRUSH_PRESETS.length})
+            <PenTool className="w-3.5 h-3.5" /> 筆刷與材質 ({drawingPresets.length})
           </span>
           <span className="text-[11px] text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-full">
             {activeMeta.label}
@@ -61,8 +85,10 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
         </div>
 
         <div className="grid grid-cols-4 gap-1.5">
-          {BRUSH_PRESETS.map((preset) => {
+          {drawingPresets.map((preset) => {
             const active = brush.type === preset.type;
+            const isRemembered =
+              brush.type === 'eraser' && lastDrawingBrushType === preset.type;
             return (
               <button
                 key={preset.type}
@@ -71,7 +97,9 @@ export const BrushDrawer: React.FC<BrushDrawerProps> = ({
                 className={`px-1.5 py-2 rounded-xl text-xs font-medium border transition-all text-center ${
                   active
                     ? 'bg-stone-900 text-amber-50 border-stone-900 shadow-sm scale-[1.01]'
-                    : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400 hover:bg-stone-50'
+                    : isRemembered
+                      ? 'bg-amber-50 text-amber-900 border-amber-400 ring-1 ring-amber-300'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400 hover:bg-stone-50'
                 }`}
               >
                 {preset.shortLabel}
