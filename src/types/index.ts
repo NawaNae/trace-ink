@@ -129,6 +129,17 @@ export type CardShape =
   | 'bookmark'
   | 'hexagon';
 export type CardBorderStyle = 'none' | 'minimal' | 'classic' | 'dashed';
+export type CardStyle =
+  | 'classic'
+  | 'christmas'
+  | 'birthdayCake'
+  | 'washiPastel'
+  | 'washiBotanical'
+  | 'washiStarryGold'
+  | 'botanicalWreath'
+  | 'starryNight'
+  | 'sakuraDrift'
+  | 'galleryMatte';
 export type CardBackLayout = 'postcard' | 'lined' | 'vertical' | 'blank';
 export type CardStampMotif = 'none' | 'blossom' | 'mountain' | 'heart' | 'sun' | 'seal';
 export type CardBackPaper = 'same' | 'ivory';
@@ -137,6 +148,10 @@ export type CardExportMode = 'both' | 'front' | 'back';
 export interface CardSettings {
   kind: CardKind;
   shape: CardShape;
+  /** Artistic card theme / decorative background style (default: 'classic') */
+  style?: CardStyle;
+  /** Whether the selected artistic style also adds coordinated accents to the back side (default: true) */
+  styleOnBack?: boolean;
   activeSide: CardSide;
   borderStyle: CardBorderStyle;
   backLayout: CardBackLayout;
@@ -201,6 +216,47 @@ export interface CoupletSheetRect {
 export type TraceMode = 'overlay' | 'split' | 'free';
 export type ScriptConversion = 'original' | 'tw' | 'cn';
 
+export type TraceBlockRole = 'title' | 'body' | 'signature' | 'custom';
+export type TraceBlockAlign = 'left' | 'center' | 'right';
+export type TraceBlockScope = 'all' | 'practice' | 'card-front' | 'card-back';
+
+export interface TraceBlock {
+  id: string;
+  role: TraceBlockRole;
+  /** Display label in UI (e.g. 標題 / 內文 / 署名 / 自訂) */
+  label: string;
+  /** Multiline tracing text */
+  text: string;
+  /** Per-block font ID from OPEN_SOURCE_FONTS or CustomFontRecord (empty = inherit trace.fontStack) */
+  fontId: string;
+  /** Per-block font size in CSS px */
+  fontSize: number;
+  /** Normalized horizontal center position (0..1) inside the active sheet/card frame */
+  x: number;
+  /** Normalized vertical center position (0..1) inside the active sheet/card frame */
+  y: number;
+  /** Writing direction of this block */
+  direction: WritingDirection;
+  /** Text alignment within the block */
+  align: TraceBlockAlign;
+  /** Letter spacing in em */
+  letterSpacing: number;
+  /** Line height multiplier */
+  lineHeight: number;
+  /** Optional per-block opacity override (0.05..1); when undefined inherits trace.opacity */
+  opacity?: number;
+  /** Optional per-block color override; when undefined inherits trace.color */
+  color?: string;
+  /** Whether this block is visible on canvas */
+  visible: boolean;
+  /** Prevent dragging in layout mode */
+  locked?: boolean;
+  /** When true, automatically re-fits fontSize/lineHeight when grid or ruled card changes */
+  autoFitToGrid?: boolean;
+  /** Workspace scope so practice blocks and card front/back blocks stay organized */
+  scope?: TraceBlockScope;
+}
+
 export interface TraceSettings {
   mode: TraceMode;
   text: string;
@@ -214,6 +270,12 @@ export interface TraceSettings {
   fontScale: number;
   /** Render trace characters underneath the grid lines */
   showUnderGrid: boolean;
+  /** Auto-fit default font size inside paper grid cells & ruled card lines (defaults to true) */
+  autoFitGrid?: boolean;
+  /** Free-position multi-block tracing items (標題 / 內文 / 署名 / 自訂) */
+  blocks?: TraceBlock[];
+  /** Master visibility toggle for multi-block tracing overlay (defaults to true) */
+  showBlocks?: boolean;
 }
 
 export interface CustomFontRecord {

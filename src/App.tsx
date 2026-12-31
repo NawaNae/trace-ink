@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   Eraser,
@@ -9,11 +10,13 @@ import {
   Grid3X3,
   Hand,
   Image as ImageIcon,
+  LayoutGrid,
   Lock,
   Mail,
   Maximize2,
   Minimize2,
   Minus,
+  Move,
   PenTool,
   Plus,
   Redo2,
@@ -36,7 +39,10 @@ import { GalleryShareModal } from './components/GalleryShareModal';
 import { PaperDrawer } from './components/PaperDrawer';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { SplitReferencePane } from './components/SplitReferencePane';
-import { TextFontDrawer } from './components/TextFontDrawer';
+import {
+  TextFontDrawer,
+  type TextDrawerSubTab,
+} from './components/TextFontDrawer';
 import {
   BRUSH_PRESETS,
   CARD_SHAPES,
@@ -79,6 +85,11 @@ import type {
   WorkspaceMode,
 } from './types';
 import { convertScript } from './utils/converter';
+import {
+  computeGridFitMetrics,
+  isBlockInScope,
+  resolveCurrentTraceScope,
+} from './utils/gridFit';
 import {
   createThumbnail,
   renderCardExportCanvas,
@@ -180,7 +191,16 @@ export function App() {
   });
 
   const [trace, setTrace] = useState<TraceSettings>(() => {
-    const saved = { ...DEFAULT_TRACE, ...initialSettings?.trace };
+    const saved: TraceSettings = {
+      ...DEFAULT_TRACE,
+      autoFitGrid: true,
+      showBlocks: true,
+      blocks: [],
+      ...initialSettings?.trace,
+    };
+    if (!initialSettings?.trace) {
+      saved.fontScale = 0.8;
+    }
     if (!initialSettings?.trace && isPaperDark(paper.material)) {
       return { ...saved, color: '#e7e5e4' };
     }
@@ -231,6 +251,11 @@ export function App() {
   const [viewport, setViewport] = useState<ViewportState>(DEFAULT_VIEWPORT);
   const [scrollPos, setScrollPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [viewportUnlocked, setViewportUnlocked] = useState<boolean>(false);
+
+  // Free-Position Multi-Block Tracing Layout / Move Mode
+  const [traceLayoutMode, setTraceLayoutMode] = useState<boolean>(false);
+  const [selectedTraceBlockId, setSelectedTraceBlockId] = useState<string | null>(null);
+  const [textDrawerTab, setTextDrawerTab] = useState<TextDrawerSubTab>('text');
 
   // Reset scroll position when switching layout mode or scroll axis direction
   useEffect(() => {
@@ -298,6 +323,7 @@ export function App() {
       setWorkspaceMode(nextMode);
       setViewport(DEFAULT_VIEWPORT);
       setActivePanel(null);
+      setTraceLayoutMode(false);
       if (nextMode === 'couplet') {
         const currentMeta = PAPER_MATERIALS.find((m) => m.id === paper.material);
         if (!currentMeta?.isCoupletPaper && paper.material !== 'custom') {
@@ -649,16 +675,143 @@ export function App() {
     [trace.text, trace.conversion]
   );
 
+  // Auto-Fit Grid & Ruled Card Metrics
+  const gridFitMetrics = useMemo(
+    () =>
+      computeGridFitMetrics(
+        workspaceMode,
+        stageSize.width,
+        stageSize.height,
+        paper,
+        card
+      ),
+    [workspaceMode, stageSize.width, stageSize.height, paper, card]
+  );
+
+  const activeTraceScope = resolveCurrentTraceScope(
+    workspaceMode,
+    card.activeSide
+  );
+  const activeScopedBlocksCount = useMemo(
+    () =>
+      (trace.blocks ?? []).filter((b) =>
+        isBlockInScope(b.scope, activeTraceScope)
+      ).length,
+    [trace.blocks, activeTraceScope]
+  );
+
+  // Automatically derive grid-fitted fontScale & auto-fit TraceBlock sizes with zero cascading renders
+  const effectiveTrace = useMemo<TraceSettings>(() => {
+    if (workspaceMode === 'couplet' || trace.autoFitGrid === false) {
+      return trace;
+    }
+
+    const nextFontScale =
+      workspaceMode === 'practice'
+        ? gridFitMetrics.recommendedFontScale
+        : trace.fontScale;
+
+    let nextBlocks = trace.blocks;
+    if (trace.blocks && trace.blocks.length > 0 && gridFitMetrics.hasGrid) {
+      let blocksChanged = false;
+      const mapped = trace.blocks.map((b) => {
+        if (!b.autoFitToGrid || !isBlockInScope(b.scope, activeTraceScope)) {
+          return b;
+        }
+        if (
+          b.fontSize !== gridFitMetrics.recommendedFontSize ||
+          b.lineHeight !== gridFitMetrics.recommendedLineHeight ||
+          b.letterSpacing !== gridFitMetrics.recommendedLetterSpacing
+        ) {
+          blocksChanged = true;
+          return {
+            ...b,
+            fontSize: gridFitMetrics.recommendedFontSize,
+            lineHeight: gridFitMetrics.recommendedLineHeight,
+            letterSpacing: gridFitMetrics.recommendedLetterSpacing,
+          };
+        }
+        return b;
+      });
+      if (blocksChanged) nextBlocks = mapped;
+    }
+
+    if (nextFontScale === trace.fontScale && nextBlocks === trace.blocks) {
+      return trace;
+    }
+    return {
+      ...trace,
+      fontScale: nextFontScale,
+      blocks: nextBlocks,
+    };
+  }, [workspaceMode, activeTraceScope, gridFitMetrics, trace]);
+
+  const handleMoveTraceBlock = useCallback((id: string, x: number, y: number) => {
+    setTrace((prev) => {
+      const blocks = prev.blocks;
+      if (!blocks) return prev;
+      let changed = false;
+      const next = blocks.map((b) => {
+        if (b.id !== id) return b;
+        if (b.x === x && b.y === y) return b;
+        changed = true;
+        return { ...b, x, y };
+      });
+      return changed ? { ...prev, blocks: next } : prev;
+    });
+  }, []);
+
+  const handleToggleTraceLayoutMode = useCallback(
+    (next?: boolean) => {
+      setTraceLayoutMode((cur) => {
+        const target = typeof next === 'boolean' ? next : !cur;
+        if (target) {
+          setViewportUnlocked(false);
+          showToast('已進入調整臨摹位置模式：可直接拖曳文字區塊');
+        } else if (cur) {
+          showToast('已完成位置調整，恢復書寫模式');
+        }
+        return target;
+      });
+    },
+    [showToast]
+  );
+
+  const handleSnapClassicToGrid = useCallback(() => {
+    setTrace((prev) => ({
+      ...prev,
+      autoFitGrid: true,
+      fontScale: gridFitMetrics.recommendedFontScale,
+      blocks: prev.blocks?.map((b) =>
+        b.autoFitToGrid && isBlockInScope(b.scope, activeTraceScope)
+          ? {
+              ...b,
+              fontSize: gridFitMetrics.recommendedFontSize,
+              lineHeight: gridFitMetrics.recommendedLineHeight,
+              letterSpacing: gridFitMetrics.recommendedLetterSpacing,
+            }
+          : b
+      ),
+    }));
+    showToast(`已貼合格子：${gridFitMetrics.label}`);
+  }, [gridFitMetrics, activeTraceScope, showToast]);
+
+  const handleOpenTraceBlocksPanel = useCallback(() => {
+    setClearMenuOpen(false);
+    setTextDrawerTab('blocks');
+    setActivePanel('text');
+  }, []);
+
   const traceTotalPages = useMemo(
     () =>
       computeTotalTracePages(
         stageSize.width,
         stageSize.height,
         paper,
-        trace,
+        effectiveTrace,
         displayText
       ),
-    [stageSize.width, stageSize.height, paper, trace, displayText]
+    [stageSize.width, stageSize.height, paper, effectiveTrace, displayText]
   );
 
   const coupletStrokes = useMemo<Record<CoupletSlot, StrokeRecord[]>>(
@@ -1110,6 +1263,7 @@ export function App() {
         handlePageStep(-1);
       } else if (e.key === 'Escape') {
         setClearMenuOpen(false);
+        setTraceLayoutMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1138,7 +1292,7 @@ export function App() {
           width,
           height,
           paper,
-          trace,
+          effectiveTrace,
           card,
           cardStrokes,
           cardStageSizes,
@@ -1152,7 +1306,7 @@ export function App() {
         width,
         height,
         paper,
-        trace,
+        effectiveTrace,
         displayText,
         currentStrokes,
         options,
@@ -1168,6 +1322,7 @@ export function App() {
       isCardMode,
       paper,
       trace,
+      effectiveTrace,
       couplet,
       coupletStrokes,
       coupletStageSizes,
@@ -1202,7 +1357,7 @@ export function App() {
               width,
               height,
               paper,
-              trace,
+              effectiveTrace,
               card,
               cardStrokes,
               cardStageSizes,
@@ -1212,7 +1367,7 @@ export function App() {
               width,
               height,
               paper,
-              trace,
+              effectiveTrace,
               displayText,
               currentStrokes,
               options,
@@ -1273,6 +1428,7 @@ export function App() {
       brush.type,
       paper,
       trace,
+      effectiveTrace,
       couplet,
       coupletStrokes,
       coupletStageSizes,
@@ -1324,6 +1480,9 @@ export function App() {
 
   const handleBrushDockClick = () => {
     setClearMenuOpen(false);
+    if (traceLayoutMode) {
+      setTraceLayoutMode(false);
+    }
     if (brush.type === 'eraser') {
       restoreLastDrawingBrush();
       return;
@@ -1333,6 +1492,9 @@ export function App() {
 
   const quickToggleEraser = () => {
     setClearMenuOpen(false);
+    if (traceLayoutMode) {
+      setTraceLayoutMode(false);
+    }
     if (brush.type === 'eraser') {
       restoreLastDrawingBrush();
     } else {
@@ -1544,7 +1706,13 @@ export function App() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setViewportUnlocked((v) => !v)}
+            onClick={() =>
+              setViewportUnlocked((v) => {
+                const next = !v;
+                if (next) setTraceLayoutMode(false);
+                return next;
+              })
+            }
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl font-semibold border transition ${
               viewportUnlocked
                 ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-xs'
@@ -1597,6 +1765,59 @@ export function App() {
                 <span>字</span>
                 <Plus className="w-3 h-3" />
               </button>
+            </div>
+          )}
+
+          {/* Quick Free-Position Trace Layout Controls (Practice & Card Modes) */}
+          {!isCoupletMode && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenTraceBlocksPanel}
+                className={`flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                  activePanel === 'text' && textDrawerTab === 'blocks'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                    : effectiveDarkUi
+                      ? 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                      : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                }`}
+                title="新增或編輯標題、內文、署名自由臨摹區塊"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>自由排版</span>
+                {activeScopedBlocksCount > 0 && (
+                  <span className="px-1 rounded-full bg-amber-500 text-stone-950 text-[9px] font-mono">
+                    {activeScopedBlocksCount}
+                  </span>
+                )}
+              </button>
+
+              {(activeScopedBlocksCount > 0 || traceLayoutMode) && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleTraceLayoutMode()}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-semibold transition ${
+                    traceLayoutMode
+                      ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-xs'
+                      : effectiveDarkUi
+                        ? 'bg-stone-800 text-amber-300 border-amber-500/40 hover:bg-stone-700'
+                        : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  }`}
+                  title="切換拖曳臨摹區塊位置模式（書寫時關閉以防誤拖）"
+                >
+                  {traceLayoutMode ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>完成位置</span>
+                    </>
+                  ) : (
+                    <>
+                      <Move className="w-3.5 h-3.5" />
+                      <span>調整臨摹位置</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )}
 
@@ -2007,9 +2228,9 @@ export function App() {
           </button>
         )}
 
-        {!isCoupletMode && !isCardMode && trace.mode === 'split' && (
+        {!isCoupletMode && !isCardMode && effectiveTrace.mode === 'split' && (
           <SplitReferencePane
-            trace={trace}
+            trace={effectiveTrace}
             paper={paper}
             displayText={displayText}
           />
@@ -2021,7 +2242,7 @@ export function App() {
           card={card}
           brush={brush}
           paper={paper}
-          trace={trace}
+          trace={effectiveTrace}
           displayText={displayText}
           pageIndex={pageIndex}
           totalPages={totalPages}
@@ -2033,6 +2254,9 @@ export function App() {
           stylusButtonAction={prefs.stylusButtonAction}
           wheelBehavior={prefs.wheelBehavior}
           bgRevision={bgRevision}
+          traceLayoutMode={traceLayoutMode}
+          selectedTraceBlockId={selectedTraceBlockId}
+          gridFitFrameRect={gridFitMetrics.frameRect}
           onViewportChange={setViewport}
           onScrollPosChange={setScrollPos}
           onPageStep={handlePageStep}
@@ -2040,7 +2264,34 @@ export function App() {
           onDeleteStrokes={handleDeleteStrokes}
           onUndo={handleUndo}
           onSizeChange={setStageSize}
+          onSelectTraceBlock={setSelectedTraceBlockId}
+          onMoveTraceBlock={handleMoveTraceBlock}
         />
+
+        {/* Floating Banner when in Move / Layout Mode for Free-Position Trace Blocks */}
+        {traceLayoutMode && !isCoupletMode && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-stone-900/92 text-amber-50 border border-amber-400/60 shadow-xl backdrop-blur-md text-xs">
+            <Move className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="font-medium whitespace-nowrap">
+              拖曳調整臨摹位置中（暫停書寫）
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenTraceBlocksPanel}
+              className="px-2 py-0.5 rounded-full bg-stone-700 hover:bg-stone-600 text-stone-100 text-[11px] font-semibold transition shrink-0"
+            >
+              編輯區塊
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleTraceLayoutMode(false)}
+              className="px-2.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-stone-950 text-[11px] font-bold transition shrink-0 flex items-center gap-1"
+            >
+              <Check className="w-3 h-3" />
+              完成位置
+            </button>
+          </div>
+        )}
 
         {/* Floating Eraser Sub-mode Pill when Eraser is Active */}
         {brush.type === 'eraser' && !activePanel && (
@@ -2120,7 +2371,7 @@ export function App() {
                         : activePanel === 'card'
                           ? '卡片、明信片與造型設計'
                           : activePanel === 'text'
-                            ? '字帖、經典與多字體'
+                            ? '字帖、自由排版與多字體'
                             : '設定'}
                 </h2>
                 <button
@@ -2183,11 +2434,22 @@ export function App() {
                 )}
                 {activePanel === 'text' && (
                   <TextFontDrawer
-                    trace={trace}
+                    workspaceMode={workspaceMode}
+                    card={card}
+                    trace={effectiveTrace}
                     paper={paper}
                     customFonts={customFonts}
+                    gridFitMetrics={gridFitMetrics}
+                    traceLayoutMode={traceLayoutMode}
+                    selectedBlockId={selectedTraceBlockId}
+                    activeSubTab={textDrawerTab}
+                    onChangeSubTab={setTextDrawerTab}
                     onChangeTrace={setTrace}
                     onChangePaper={setPaper}
+                    onChangeCard={setCard}
+                    onToggleTraceLayoutMode={handleToggleTraceLayoutMode}
+                    onSelectBlock={setSelectedTraceBlockId}
+                    onSnapClassicToGrid={handleSnapClassicToGrid}
                     onImportFontFile={handleImportFontFile}
                     onAddSystemFont={handleAddSystemFont}
                     onDeleteCustomFont={handleDeleteCustomFont}
@@ -2333,7 +2595,9 @@ export function App() {
           ) : (
             <button
               type="button"
-              onClick={() => togglePanel('text')}
+              onClick={() => {
+                togglePanel('text');
+              }}
               className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-2xl text-xs font-semibold border transition ${
                 activePanel === 'text'
                   ? 'bg-amber-600 text-white border-amber-600 shadow-sm'

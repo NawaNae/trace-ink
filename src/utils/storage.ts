@@ -3,9 +3,11 @@ import type {
   ArtworkItem,
   BrushSettings,
   CardSettings,
+  CardStyle,
   CoupletSettings,
   CustomFontRecord,
   PaperSettings,
+  TraceBlock,
   TraceSettings,
   WorkspaceMode,
 } from '../types';
@@ -28,6 +30,97 @@ export interface PersistedSettings {
   workspaceMode?: WorkspaceMode;
 }
 
+function sanitizeTraceBlocks(raw: unknown): TraceBlock[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const validRoles = new Set(['title', 'body', 'signature', 'custom']);
+  const validAligns = new Set(['left', 'center', 'right']);
+  const validDirs = new Set(['horizontal', 'vertical']);
+  const validScopes = new Set(['all', 'practice', 'card-front', 'card-back']);
+
+  const cleaned: TraceBlock[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    if (typeof b.id !== 'string' || !b.id) continue;
+    cleaned.push({
+      id: b.id,
+      role: validRoles.has(String(b.role))
+        ? (b.role as TraceBlock['role'])
+        : 'custom',
+      label: typeof b.label === 'string' && b.label.trim() ? b.label : '文字區塊',
+      text: typeof b.text === 'string' ? b.text : '',
+      fontId: typeof b.fontId === 'string' ? b.fontId : '',
+      fontSize:
+        typeof b.fontSize === 'number' && Number.isFinite(b.fontSize)
+          ? Math.min(200, Math.max(10, b.fontSize))
+          : 36,
+      x:
+        typeof b.x === 'number' && Number.isFinite(b.x)
+          ? Math.min(0.98, Math.max(0.02, b.x))
+          : 0.5,
+      y:
+        typeof b.y === 'number' && Number.isFinite(b.y)
+          ? Math.min(0.98, Math.max(0.02, b.y))
+          : 0.5,
+      direction: validDirs.has(String(b.direction))
+        ? (b.direction as TraceBlock['direction'])
+        : 'horizontal',
+      align: validAligns.has(String(b.align))
+        ? (b.align as TraceBlock['align'])
+        : 'center',
+      letterSpacing:
+        typeof b.letterSpacing === 'number' && Number.isFinite(b.letterSpacing)
+          ? b.letterSpacing
+          : 0.1,
+      lineHeight:
+        typeof b.lineHeight === 'number' && Number.isFinite(b.lineHeight)
+          ? b.lineHeight
+          : 1.4,
+      opacity:
+        typeof b.opacity === 'number' && Number.isFinite(b.opacity)
+          ? Math.min(1, Math.max(0.05, b.opacity))
+          : undefined,
+      color: typeof b.color === 'string' && b.color ? b.color : undefined,
+      visible: typeof b.visible === 'boolean' ? b.visible : true,
+      locked: typeof b.locked === 'boolean' ? b.locked : false,
+      autoFitToGrid:
+        typeof b.autoFitToGrid === 'boolean' ? b.autoFitToGrid : false,
+      scope: validScopes.has(String(b.scope))
+        ? (b.scope as TraceBlock['scope'])
+        : 'practice',
+    });
+  }
+  return cleaned;
+}
+
+const VALID_CARD_STYLES = new Set<CardStyle>([
+  'classic',
+  'christmas',
+  'birthdayCake',
+  'washiPastel',
+  'washiBotanical',
+  'washiStarryGold',
+  'botanicalWreath',
+  'starryNight',
+  'sakuraDrift',
+  'galleryMatte',
+]);
+
+function sanitizeCardSettings(
+  raw: Partial<CardSettings> | undefined
+): CardSettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const styleCandidate = typeof raw.style === 'string' ? (raw.style as CardStyle) : undefined;
+  return {
+    ...(raw as CardSettings),
+    style:
+      styleCandidate && VALID_CARD_STYLES.has(styleCandidate)
+        ? styleCandidate
+        : 'classic',
+    styleOnBack: typeof raw.styleOnBack === 'boolean' ? raw.styleOnBack : true,
+  };
+}
+
 export function loadPersistedSettings(): Partial<PersistedSettings> | null {
   try {
     const rawV3 = localStorage.getItem(SETTINGS_KEY);
@@ -35,6 +128,17 @@ export function loadPersistedSettings(): Partial<PersistedSettings> | null {
       const parsed = JSON.parse(rawV3) as Partial<PersistedSettings>;
       if (parsed.brush && parsed.brush.type === 'fude') {
         parsed.brush = { ...parsed.brush, type: 'zhongKai' };
+      }
+      if (parsed.trace) {
+        parsed.trace = {
+          ...parsed.trace,
+          autoFitGrid: parsed.trace.autoFitGrid ?? true,
+          showBlocks: parsed.trace.showBlocks ?? true,
+          blocks: sanitizeTraceBlocks(parsed.trace.blocks) ?? [],
+        };
+      }
+      if (parsed.card) {
+        parsed.card = sanitizeCardSettings(parsed.card);
       }
       return parsed;
     }

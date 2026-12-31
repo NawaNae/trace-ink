@@ -24,6 +24,16 @@
   }
 }
 
+.canvas-stage-root {
+  contain: layout style paint;
+}
+
+.sheet-transform-layer {
+  will-change: transform;
+  backface-visibility: hidden;
+  transform-style: flat;
+}
+
 .ink-canvas {
   touch-action: none;
   -webkit-touch-callout: none;

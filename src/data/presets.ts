@@ -5,6 +5,7 @@ import type {
   CardSettings,
   CardShape,
   CardStampMotif,
+  CardStyle,
   CoupletSettings,
   GridType,
   InkFinish,
@@ -543,8 +544,9 @@ export const DEFAULT_TRACE: TraceSettings = {
   opacity: 0.26,
   color: '#78716c',
   fontStack: ['lxgw-wenkai', 'iansui', 'klee-one', 'noto-serif-tc'],
-  fontScale: 0.76,
+  fontScale: 0.8,
   showUnderGrid: true,
+  autoFitGrid: true,
 };
 
 export const DEFAULT_PREFS: AppPreferences = {
@@ -584,6 +586,107 @@ export const CARD_SHAPES: CardShapeMeta[] = [
   { id: 'hexagon', label: '六角形卡', shortLabel: '六角', aspect: 1.14 },
 ];
 
+export interface CardStyleMeta {
+  id: CardStyle;
+  label: string;
+  shortLabel: string;
+  category: 'basic' | 'festive' | 'washi' | 'motif';
+  description: string;
+  suggestedFront?: string;
+  suggestedBack?: string;
+}
+
+export const CARD_STYLES: CardStyleMeta[] = [
+  {
+    id: 'classic',
+    label: '簡約素雅',
+    shortLabel: '素雅',
+    category: 'basic',
+    description: '純粹留白紙質，自由揮毫與明信片皆宜',
+  },
+  {
+    id: 'christmas',
+    label: '聖誕賀卡',
+    shortLabel: '聖誕',
+    category: 'festive',
+    description: '手繪松樹、冬青果實與雪花金星點綴',
+    suggestedFront: '聖誕快樂',
+    suggestedBack: '願冬日暖陽與星光，\n陪伴你度過溫馨佳節。',
+  },
+  {
+    id: 'birthdayCake',
+    label: '生日蛋糕卡',
+    shortLabel: '生日蛋糕',
+    category: 'festive',
+    description: '溫馨雙層燭光蛋糕、彩旗與細緻彩屑',
+    suggestedFront: '生日快樂',
+    suggestedBack: '祝你生日快樂，\n所願皆成，喜樂常伴。',
+  },
+  {
+    id: 'washiPastel',
+    label: '粉彩紙膠帶',
+    shortLabel: '粉彩膠帶',
+    category: 'washi',
+    description: '半透明手撕粉彩條紋與格紋紙膠帶拼貼',
+    suggestedFront: '日常小確幸',
+    suggestedBack: '把今天的好心情，\n輕輕貼進這張卡片裡。',
+  },
+  {
+    id: 'washiBotanical',
+    label: '花草紙膠帶',
+    shortLabel: '花草膠帶',
+    category: 'washi',
+    description: '溫潤小花枝葉紙膠帶邊框與手撕牛皮貼',
+    suggestedFront: '花開安好',
+    suggestedBack: '願四季溫柔相待，\n微風與花香常伴左右。',
+  },
+  {
+    id: 'washiStarryGold',
+    label: '星夜金箔膠帶',
+    shortLabel: '星夜膠帶',
+    category: 'washi',
+    description: '靛藍暮紫燙金星月紙膠帶拼貼背景',
+    suggestedFront: '星河長明',
+    suggestedBack: '願你眼裡有光，\n所行皆坦途，歲月生香。',
+  },
+  {
+    id: 'botanicalWreath',
+    label: '植萃花葉框',
+    shortLabel: '植萃花葉',
+    category: 'motif',
+    description: '淡雅尤加利葉與小花枝枒留白構圖',
+    suggestedFront: '靜好歲月',
+    suggestedBack: '願日子清甜從容，\n萬事順遂平安。',
+  },
+  {
+    id: 'starryNight',
+    label: '星月夜語',
+    shortLabel: '星月夜',
+    category: 'motif',
+    description: '彎月清輝、細線星宿與微雲詩意留白',
+    suggestedFront: '晚安好夢',
+    suggestedBack: '願今夜星月溫柔，\n帶走所有疲憊與煩憂。',
+  },
+  {
+    id: 'sakuraDrift',
+    label: '櫻花紛飛',
+    shortLabel: '櫻花',
+    category: 'motif',
+    description: '淡粉水彩暈染、花枝與飄落櫻瓣',
+    suggestedFront: '春暖花開',
+    suggestedBack: '願如春日繁花，\n不負時光，美好如期而至。',
+  },
+  {
+    id: 'galleryMatte',
+    label: '美術館畫框',
+    shortLabel: '畫框留白',
+    category: 'motif',
+    description: '優雅卡紙留白裱框與精緻菱角細線',
+    suggestedFront: '見字如晤',
+    suggestedBack: '一筆一劃皆是心意，\n願一切安好順心。',
+  },
+];
+
 export const CARD_STAMP_OPTIONS: { id: CardStampMotif; label: string }[] = [
   { id: 'blossom', label: '櫻花郵票' },
   { id: 'mountain', label: '山水郵票' },
@@ -604,6 +707,11 @@ export const CARD_GREETING_PRESETS: CardGreetingPreset[] = [
     name: '見字如晤',
     front: '見字如晤',
     back: '願你一切安好，\n歲月溫柔，平安順心。',
+  },
+  {
+    name: '聖誕快樂',
+    front: '聖誕快樂',
+    back: '願冬日暖陽與星光，\n陪伴你度過溫馨佳節。',
   },
   {
     name: '生日快樂',
@@ -635,6 +743,8 @@ export const CARD_GREETING_PRESETS: CardGreetingPreset[] = [
 export const DEFAULT_CARD: CardSettings = {
   kind: 'postcard',
   shape: 'landscape',
+  style: 'classic',
+  styleOnBack: true,
   activeSide: 'front',
   borderStyle: 'minimal',
   backLayout: 'postcard',

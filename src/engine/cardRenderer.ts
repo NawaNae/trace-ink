@@ -1,14 +1,16 @@
 import { buildFontFamilyString } from '../data/fonts';
-import { CARD_SHAPES, isPaperDark } from '../data/presets';
+import { CARD_SHAPES, CARD_STYLES, isPaperDark } from '../data/presets';
 import type {
   CardSettings,
   CardShape,
   CardSheetRect,
   CardSide,
   CardStampMotif,
+  CardStyle,
   PaperSettings,
   TraceSettings,
 } from '../types';
+import { drawCardArtStyle, getCardStyleTextArea } from './cardArtStyles';
 import { renderPaperBackground } from './paperRenderer';
 
 function clamp(v: number, min: number, max: number): number {
@@ -583,6 +585,216 @@ function drawStampAndPostmark(
   ctx.restore();
 }
 
+export interface CardRuledMetrics {
+  /** Whether the active side & layout has ruled writing lines or vertical columns */
+  isRuled: boolean;
+  /** 'horizontal' for lined / postcard message guide lines, 'vertical' for 花箋豎格, 'none' otherwise */
+  orientation: 'horizontal' | 'vertical' | 'none';
+  /** Distance between consecutive ruled lines (row height) or columns (column width) in CSS px; null when unruled */
+  spacing: number | null;
+  /** Total number of ruled lines or columns; 0 when unruled */
+  lineCount: number;
+  /** Recommended default font size in CSS px so characters fit neatly inside ruled lines/columns */
+  recommendedFontSize: number;
+  /** Primary writing area rectangle in canvas CSS coordinates (top-left origin) */
+  writingArea: { x: number; y: number; width: number; height: number };
+}
+
+interface InternalRuledSpec {
+  isRuled: boolean;
+  orientation: 'horizontal' | 'vertical' | 'none';
+  spacing: number | null;
+  lineCount: number;
+  /** Local card-centered writing area rectangle */
+  messageArea: { x: number; y: number; width: number; height: number };
+}
+
+function computeCardBackRuledSpec(
+  w: number,
+  h: number,
+  card: CardSettings
+): InternalRuledSpec {
+  const safe = getCardInnerSafeRect(w, h, card.shape);
+
+  if (card.backLayout === 'blank') {
+    return {
+      isRuled: false,
+      orientation: 'none',
+      spacing: null,
+      lineCount: 0,
+      messageArea: safe,
+    };
+  }
+
+  if (card.backLayout === 'lined') {
+    const lineCount = clamp(Math.round(safe.height / 42), 4, 10);
+    const step = safe.height / (lineCount + 0.5);
+    return {
+      isRuled: true,
+      orientation: 'horizontal',
+      spacing: step,
+      lineCount,
+      messageArea: safe,
+    };
+  }
+
+  if (card.backLayout === 'vertical') {
+    const colCount = clamp(Math.round(safe.width / 44), 3, 11);
+    const colW = safe.width / colCount;
+    return {
+      isRuled: true,
+      orientation: 'vertical',
+      spacing: colW,
+      lineCount: colCount,
+      messageArea: safe,
+    };
+  }
+
+  // 'postcard'
+  const isWide = safe.width >= safe.height * 0.86;
+  if (isWide) {
+    const headerH = clamp(safe.height * 0.11, 18, 30);
+    const contentTop = safe.y + headerH;
+    const contentH = safe.height - headerH;
+    const divX = safe.x + safe.width * 0.55;
+    const msgArea = {
+      x: safe.x + 4,
+      y: contentTop + 8,
+      width: divX - safe.x - 18,
+      height: contentH - 14,
+    };
+    if (card.showGuide) {
+      const msgLines = Math.max(4, Math.min(7, Math.floor(msgArea.height / 36)));
+      const mGap = msgArea.height / msgLines;
+      return {
+        isRuled: true,
+        orientation: 'horizontal',
+        spacing: mGap,
+        lineCount: msgLines,
+        messageArea: msgArea,
+      };
+    }
+    return {
+      isRuled: false,
+      orientation: 'none',
+      spacing: null,
+      lineCount: 0,
+      messageArea: msgArea,
+    };
+  }
+
+  const stampW = clamp(safe.width * 0.25, 36, 68);
+  const stampH = stampW * 1.2;
+  const stampY = safe.y + 2;
+  const divY = safe.y + safe.height * 0.64;
+  const msgArea = {
+    x: safe.x + 4,
+    y: stampY + stampH + 8,
+    width: safe.width - 8,
+    height: Math.max(40, divY - (stampY + stampH + 16)),
+  };
+  if (card.showGuide) {
+    const msgLines = Math.max(3, Math.min(6, Math.floor(msgArea.height / 34)));
+    const mGap = msgArea.height / msgLines;
+    return {
+      isRuled: true,
+      orientation: 'horizontal',
+      spacing: mGap,
+      lineCount: msgLines,
+      messageArea: msgArea,
+    };
+  }
+  return {
+    isRuled: false,
+    orientation: 'none',
+    spacing: null,
+    lineCount: 0,
+    messageArea: msgArea,
+  };
+}
+
+/**
+ * Pure helper returning exact ruled line/column spacing and recommended font size
+ * for a card on a canvas of size (canvasWidth x canvasHeight).
+ */
+export function getCardRuledLineSpacing(
+  card: CardSettings,
+  canvasWidth: number,
+  canvasHeight: number,
+  side?: CardSide,
+  fillRatio = 0.78
+): CardRuledMetrics {
+  const effectiveSide = side ?? card.activeSide;
+  const rect = computeCardSheetRect(canvasWidth, canvasHeight, card.shape);
+  const safe = getCardInnerSafeRect(rect.width, rect.height, card.shape);
+  const style: CardStyle = card.style ?? 'classic';
+
+  if (effectiveSide === 'front') {
+    const textArea = getCardStyleTextArea(
+      safe,
+      rect.width,
+      rect.height,
+      card.shape,
+      style,
+      'front'
+    );
+    const minDim = Math.min(textArea.width, textArea.height);
+    return {
+      isRuled: false,
+      orientation: 'none',
+      spacing: null,
+      lineCount: 0,
+      recommendedFontSize: clamp(Math.round(minDim * 0.16), 20, 68),
+      writingArea: {
+        x: rect.centerX + textArea.x,
+        y: rect.centerY + textArea.y,
+        width: textArea.width,
+        height: textArea.height,
+      },
+    };
+  }
+
+  const spec = computeCardBackRuledSpec(rect.width, rect.height, card);
+  const ratio = clamp(fillRatio, 0.5, 0.92);
+  const recommendedFontSize =
+    spec.isRuled && spec.spacing !== null
+      ? clamp(Math.round(spec.spacing * ratio), 14, 56)
+      : clamp(
+          Math.round(Math.min(spec.messageArea.width, spec.messageArea.height) * 0.095),
+          16,
+          40
+        );
+
+  return {
+    isRuled: spec.isRuled,
+    orientation: spec.orientation,
+    spacing: spec.spacing,
+    lineCount: spec.lineCount,
+    recommendedFontSize,
+    writingArea: {
+      x: rect.centerX + spec.messageArea.x,
+      y: rect.centerY + spec.messageArea.y,
+      width: spec.messageArea.width,
+      height: spec.messageArea.height,
+    },
+  };
+}
+
+/**
+ * Pure helper returning the recommended default font size (CSS px) for the active card side,
+ * automatically fitting characters cleanly inside ruled lines or vertical columns when present.
+ */
+export function getCardRecommendedFontSize(
+  card: CardSettings,
+  canvasWidth: number,
+  canvasHeight: number,
+  side?: CardSide,
+  fillRatio = 0.78
+): number {
+  return getCardRuledLineSpacing(card, canvasWidth, canvasHeight, side, fillRatio)
+    .recommendedFontSize;
+}
+
 /**
  * Draws the back-side stationery layout (postcard divider/stamp/address lines,
  * lined stationery, vertical Chinese letter columns, or blank).
@@ -593,12 +805,13 @@ function drawCardBackLayout(
   h: number,
   card: CardSettings,
   isDark: boolean
-): { messageArea: { x: number; y: number; width: number; height: number } } {
+): InternalRuledSpec {
   const safe = getCardInnerSafeRect(w, h, card.shape);
+  const spec = computeCardBackRuledSpec(w, h, card);
   const inkColor = isDark ? '#e7dcc8' : '#574c42';
 
   if (card.backLayout === 'blank') {
-    return { messageArea: safe };
+    return spec;
   }
 
   ctx.save();
@@ -671,15 +884,8 @@ function drawCardBackLayout(
       ctx.fillText('To', addrLeft, addrStartY + lineGap * 0.56);
 
       // Optional faint message writing lines on left when showGuide is enabled
-      const msgArea = {
-        x: safe.x + 4,
-        y: contentTop + 8,
-        width: divX - safe.x - 18,
-        height: contentH - 14,
-      };
-      if (card.showGuide) {
-        const msgLines = Math.max(4, Math.min(7, Math.floor(msgArea.height / 36)));
-        const mGap = msgArea.height / msgLines;
+      if (card.showGuide && spec.spacing !== null && spec.lineCount > 0) {
+        const { messageArea: msgArea, lineCount: msgLines, spacing: mGap } = spec;
         ctx.globalAlpha = 0.16;
         ctx.setLineDash([3, 4]);
         for (let i = 1; i <= msgLines; i++) {
@@ -693,7 +899,7 @@ function drawCardBackLayout(
       }
 
       ctx.restore();
-      return { messageArea: msgArea };
+      return spec;
     }
 
     // Tall/Vertical postcard layout (Portrait / Arch / Bookmark)
@@ -749,39 +955,44 @@ function drawCardBackLayout(
     ctx.textBaseline = 'bottom';
     ctx.fillText('To', safe.x + 6, addrTop + gap * 0.62);
 
-    const msgArea = {
-      x: safe.x + 4,
-      y: stampY + stampH + 8,
-      width: safe.width - 8,
-      height: Math.max(40, divY - (stampY + stampH + 16)),
-    };
+    if (card.showGuide && spec.spacing !== null && spec.lineCount > 0) {
+      const { messageArea: msgArea, lineCount: msgLines, spacing: mGap } = spec;
+      ctx.globalAlpha = 0.16;
+      ctx.setLineDash([3, 4]);
+      for (let i = 1; i <= msgLines; i++) {
+        const ly = msgArea.y + i * mGap;
+        ctx.beginPath();
+        ctx.moveTo(msgArea.x, ly);
+        ctx.lineTo(msgArea.x + msgArea.width, ly);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
     ctx.restore();
-    return { messageArea: msgArea };
+    return spec;
   }
 
-  if (card.backLayout === 'lined') {
-    const lineCount = clamp(Math.round(safe.height / 42), 4, 10);
-    const step = safe.height / (lineCount + 0.5);
+  if (card.backLayout === 'lined' && spec.spacing !== null) {
     ctx.globalAlpha = 0.24;
     ctx.lineWidth = 0.9;
-    for (let i = 1; i <= lineCount; i++) {
-      const ly = safe.y + i * step;
+    for (let i = 1; i <= spec.lineCount; i++) {
+      const ly = safe.y + i * spec.spacing;
       ctx.beginPath();
       ctx.moveTo(safe.x + 6, ly);
       ctx.lineTo(safe.x + safe.width - 6, ly);
       ctx.stroke();
     }
     ctx.restore();
-    return { messageArea: safe };
+    return spec;
   }
 
   // 'vertical': Traditional Chinese vertical letter columns (花箋豎格)
-  const colCount = clamp(Math.round(safe.width / 44), 3, 11);
-  const colW = safe.width / colCount;
+  const colW = spec.spacing ?? safe.width / 5;
   ctx.globalAlpha = 0.24;
   ctx.lineWidth = 0.85;
   ctx.strokeRect(safe.x, safe.y, safe.width, safe.height);
-  for (let i = 1; i < colCount; i++) {
+  for (let i = 1; i < spec.lineCount; i++) {
     const lx = safe.x + i * colW;
     ctx.beginPath();
     ctx.moveTo(lx, safe.y);
@@ -789,7 +1000,7 @@ function drawCardBackLayout(
     ctx.stroke();
   }
   ctx.restore();
-  return { messageArea: safe };
+  return spec;
 }
 
 /**
@@ -869,6 +1080,8 @@ function drawCardGuides(
 
 /**
  * Draws centered multi-line trace text inside the target safe area.
+ * When `ruled` metrics are provided, characters automatically fit inside each
+ * horizontal ruled row or vertical ruled column without crossing the lines.
  */
 function drawCardTraceText(
   ctx: CanvasRenderingContext2D,
@@ -877,7 +1090,8 @@ function drawCardTraceText(
   trace: TraceSettings,
   isDark: boolean,
   isFront: boolean,
-  preferVertical: boolean
+  preferVertical: boolean,
+  ruled?: InternalRuledSpec
 ): void {
   const raw = text.replace(/\r/g, '').trim();
   if (!raw) return;
@@ -897,6 +1111,61 @@ function drawCardTraceText(
 
   const cx = area.x + area.width * 0.5;
   const cy = area.y + area.height * 0.5;
+
+  // Ruled vertical columns (花箋豎格): fit characters strictly inside each column
+  if (ruled?.isRuled && ruled.orientation === 'vertical' && ruled.spacing !== null) {
+    const colW = ruled.spacing;
+    const totalCols = Math.max(1, ruled.lineCount);
+    const maxCharsInCol = Math.max(...lines.map((l) => Array.from(l).length));
+    const fitByCol = colW * 0.78;
+    const fitByHeight = (area.height * 0.88) / Math.max(1, maxCharsInCol * 1.12);
+    const fontSize = clamp(Math.round(Math.min(fitByCol, fitByHeight)), 13, 48);
+    ctx.font = `${fontSize}px ${fontFamily}`;
+
+    const charStep = fontSize * 1.12;
+    const visibleCols = lines.slice(0, totalCols);
+    const startCol = Math.max(0, Math.floor((totalCols - visibleCols.length) * 0.35));
+
+    visibleCols.forEach((line, idx) => {
+      const colIdx = startCol + idx;
+      const colX = area.x + area.width - (colIdx + 0.5) * colW;
+      const chars = Array.from(line);
+      const startY = area.y + Math.max(fontSize * 0.75, (area.height - (chars.length - 1) * charStep) * 0.28);
+      chars.forEach((ch, rIdx) => {
+        const py = startY + rIdx * charStep;
+        if (py <= area.y + area.height - fontSize * 0.35) {
+          ctx.fillText(ch, colX, py);
+        }
+      });
+    });
+
+    ctx.restore();
+    return;
+  }
+
+  // Ruled horizontal lines (橫線書寫面 / 明信片輔助線): fit each line cleanly inside its row
+  if (ruled?.isRuled && ruled.orientation === 'horizontal' && ruled.spacing !== null) {
+    const rowStep = ruled.spacing;
+    const totalRows = Math.max(1, ruled.lineCount);
+    const maxLineLen = Math.max(...lines.map((l) => Array.from(l).length));
+    const fitByRow = rowStep * 0.78;
+    const fitByWidth = ((area.width - 16) * 0.92) / Math.max(1, maxLineLen * 1.04);
+    const fontSize = clamp(Math.round(Math.min(fitByRow, fitByWidth)), 13, 44);
+    ctx.font = `${fontSize}px ${fontFamily}`;
+
+    const visibleLines = lines.slice(0, totalRows);
+    const startRow = Math.max(0, Math.floor((totalRows - visibleLines.length) * 0.32));
+
+    visibleLines.forEach((line, idx) => {
+      const rowIdx = startRow + idx;
+      // Rest character comfortably above the ruled bottom line (y = area.y + (rowIdx + 1) * rowStep)
+      const rowCenterY = area.y + (rowIdx + 0.52) * rowStep;
+      ctx.fillText(line, cx, rowCenterY);
+    });
+
+    ctx.restore();
+    return;
+  }
 
   if (preferVertical) {
     const maxCharsInCol = Math.max(...lines.map((l) => Array.from(l).length));
@@ -1034,6 +1303,21 @@ export function drawCardSheet(
   ctx.fillStyle = edgeGrad;
   ctx.fillRect(-rect.width * 0.5, -rect.height * 0.5, rect.width, rect.height);
 
+  // Artistic card theme / decorative background (Christmas, Birthday Cake, Washi Tape, Motifs)
+  const cardStyle: CardStyle = card.style ?? 'classic';
+  const safe = getCardInnerSafeRect(rect.width, rect.height, card.shape);
+  if (cardStyle !== 'classic') {
+    if (side === 'front') {
+      drawCardArtStyle(ctx, rect.width, rect.height, card.shape, safe, cardStyle, darkPaper, {
+        subtle: false,
+      });
+    } else if (card.styleOnBack !== false) {
+      drawCardArtStyle(ctx, rect.width, rect.height, card.shape, safe, cardStyle, darkPaper, {
+        subtle: card.backLayout !== 'blank',
+      });
+    }
+  }
+
   // Decorative border
   drawCardBorder(ctx, rect.width, rect.height, card, darkPaper);
 
@@ -1043,15 +1327,30 @@ export function drawCardSheet(
       drawCardGuides(ctx, rect.width, rect.height, card.shape, darkPaper);
     }
     if (includeTrace && card.frontText.trim()) {
-      const safe = getCardInnerSafeRect(rect.width, rect.height, card.shape);
+      const textArea = getCardStyleTextArea(
+        safe,
+        rect.width,
+        rect.height,
+        card.shape,
+        cardStyle,
+        'front'
+      );
       const preferVertical =
         card.shape === 'bookmark' ||
         card.shape === 'portrait' ||
         card.shape === 'arch';
-      drawCardTraceText(ctx, safe, card.frontText, trace, darkPaper, true, preferVertical);
+      drawCardTraceText(
+        ctx,
+        textArea,
+        card.frontText,
+        trace,
+        darkPaper,
+        true,
+        preferVertical
+      );
     }
   } else {
-    const { messageArea } = drawCardBackLayout(
+    const backSpec = drawCardBackLayout(
       ctx,
       rect.width,
       rect.height,
@@ -1067,12 +1366,13 @@ export function drawCardSheet(
         (card.backLayout === 'blank' && card.shape === 'bookmark');
       drawCardTraceText(
         ctx,
-        messageArea,
+        backSpec.messageArea,
         card.backText,
         trace,
         darkPaper,
         false,
-        preferVertical
+        preferVertical,
+        backSpec
       );
     }
   }
@@ -1153,17 +1453,20 @@ export function renderCardComposite(
 
   if (!includeBackdrop) return;
 
-  // Subtle side + shape caption in studio margin
+  // Subtle side + shape + style caption in studio margin
   const shapeMeta = CARD_SHAPES.find((s) => s.id === card.shape);
+  const styleMeta = CARD_STYLES.find((s) => s.id === (card.style ?? 'classic'));
   ctx.save();
   ctx.fillStyle = 'rgba(245, 232, 210, 0.52)';
   ctx.font = '500 12px "Noto Serif TC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   const kindLabel = card.kind === 'postcard' ? '明信片' : '手寫卡片';
+  const stylePart =
+    styleMeta && styleMeta.id !== 'classic' ? ` · ${styleMeta.label}` : '';
   const sideLabel = side === 'front' ? '正面（封面）' : '背面（內頁 / 通訊面）';
   ctx.fillText(
-    `${kindLabel} · ${shapeMeta?.label ?? ''} · ${sideLabel}`,
+    `${kindLabel}${stylePart} · ${shapeMeta?.label ?? ''} · ${sideLabel}`,
     width * 0.5,
     height - 10
   );

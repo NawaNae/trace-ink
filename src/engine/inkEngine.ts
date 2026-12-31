@@ -20,6 +20,14 @@ export interface StrokeBounds {
   valid: boolean;
 }
 
+export interface StrokeAABB {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  valid: boolean;
+}
+
 export interface StrokeDrawerOptions {
   seed?: number;
   paperMaterial?: PaperMaterial;
@@ -2160,6 +2168,169 @@ export class StrokeDrawer {
   }
 }
 
+/* ==================== Cached Stroke AABBs & LRU Bitmap Cache ==================== */
+
+const EMPTY_AABB: StrokeAABB = {
+  minX: Infinity,
+  minY: Infinity,
+  maxX: -Infinity,
+  maxY: -Infinity,
+  valid: false,
+};
+
+const strokeAabbCache = new WeakMap<StrokeRecord, StrokeAABB>();
+
+/**
+ * Returns the cached document-space axis-aligned bounding box of a stroke's raw points.
+ * Computed at most once per immutable StrokeRecord (O(1) on subsequent scroll/pan/hit checks).
+ */
+export function getStrokeAABB(stroke: StrokeRecord): StrokeAABB {
+  const cached = strokeAabbCache.get(stroke);
+  if (cached) return cached;
+
+  const pts = stroke.points;
+  if (pts.length === 0) {
+    strokeAabbCache.set(stroke, EMPTY_AABB);
+    return EMPTY_AABB;
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const aabb: StrokeAABB = { minX, minY, maxX, maxY, valid: true };
+  strokeAabbCache.set(stroke, aabb);
+  return aabb;
+}
+
+interface CachedStrokeBitmap {
+  canvas: HTMLCanvasElement;
+  boxMinX: number;
+  boxMinY: number;
+  boxW: number;
+  boxH: number;
+  wPx: number;
+  hPx: number;
+  pixels: number;
+}
+
+// Memory-bounded LRU cache for pre-rasterized stroke bitmaps (normalized density, pre-composite alpha)
+const MAX_STROKE_CACHE_PIXELS = 16_000_000; // ~64MB RGBA worst-case across all cached strokes
+const MAX_STROKE_CACHE_ENTRIES = 600;
+const MAX_STROKE_BITMAP_DIM = 3072;
+const MAX_STROKE_BITMAP_AREA = 1_200_000;
+
+const strokeBitmapCache = new Map<string, CachedStrokeBitmap>();
+let strokeBitmapCachePixels = 0;
+
+function makeStrokeBitmapKey(
+  strokeId: string,
+  paperMaterial: PaperMaterial,
+  scale: number
+): string {
+  return `${strokeId}|${paperMaterial}|${Math.round(scale * 100)}`;
+}
+
+function putCachedStrokeBitmap(key: string, entry: CachedStrokeBitmap): void {
+  const existing = strokeBitmapCache.get(key);
+  if (existing) {
+    strokeBitmapCachePixels -= existing.pixels;
+    existing.canvas.width = 0;
+    existing.canvas.height = 0;
+    strokeBitmapCache.delete(key);
+  }
+
+  strokeBitmapCache.set(key, entry);
+  strokeBitmapCachePixels += entry.pixels;
+
+  while (
+    strokeBitmapCachePixels > MAX_STROKE_CACHE_PIXELS ||
+    strokeBitmapCache.size > MAX_STROKE_CACHE_ENTRIES
+  ) {
+    const oldestKey = strokeBitmapCache.keys().next().value;
+    if (oldestKey === undefined || oldestKey === key) break;
+    const oldest = strokeBitmapCache.get(oldestKey);
+    if (oldest) {
+      strokeBitmapCachePixels -= oldest.pixels;
+      oldest.canvas.width = 0;
+      oldest.canvas.height = 0;
+    }
+    strokeBitmapCache.delete(oldestKey);
+  }
+}
+
+/**
+ * Captures a freshly drawn stroke directly from the active drawing canvas into the
+ * replay bitmap cache so subsequent scroll/pan/undo frames need ZERO CPU re-rasterization.
+ */
+export function cacheStrokeBitmapFromCanvas(
+  strokeId: string,
+  paperMaterial: PaperMaterial,
+  scale: number,
+  sourceCanvas: HTMLCanvasElement,
+  srcXpx: number,
+  srcYpx: number,
+  srcWpx: number,
+  srcHpx: number,
+  boxMinX: number,
+  boxMinY: number,
+  boxW: number,
+  boxH: number
+): void {
+  if (!strokeId || srcWpx <= 0 || srcHpx <= 0) return;
+  if (
+    srcWpx > MAX_STROKE_BITMAP_DIM ||
+    srcHpx > MAX_STROKE_BITMAP_DIM ||
+    srcWpx * srcHpx > MAX_STROKE_BITMAP_AREA
+  ) {
+    return;
+  }
+  const tile = document.createElement('canvas');
+  tile.width = srcWpx;
+  tile.height = srcHpx;
+  const tCtx = tile.getContext('2d');
+  if (!tCtx) return;
+  tCtx.drawImage(
+    sourceCanvas,
+    srcXpx,
+    srcYpx,
+    srcWpx,
+    srcHpx,
+    0,
+    0,
+    srcWpx,
+    srcHpx
+  );
+  const key = makeStrokeBitmapKey(strokeId, paperMaterial, scale);
+  putCachedStrokeBitmap(key, {
+    canvas: tile,
+    boxMinX,
+    boxMinY,
+    boxW,
+    boxH,
+    wPx: srcWpx,
+    hPx: srcHpx,
+    pixels: srcWpx * srcHpx,
+  });
+}
+
+export function clearStrokeBitmapCache(): void {
+  for (const entry of strokeBitmapCache.values()) {
+    entry.canvas.width = 0;
+    entry.canvas.height = 0;
+  }
+  strokeBitmapCache.clear();
+  strokeBitmapCachePixels = 0;
+}
+
 /* ==================== Pooled Offscreen Scratch Canvas & Replay ==================== */
 
 let replayScratchCanvas: HTMLCanvasElement | null = null;
@@ -2179,8 +2350,8 @@ function getReplayScratchCanvas(minW: number, minH: number): HTMLCanvasElement {
 
 /**
  * Replays an entire list of recorded strokes onto a canvas context (undo/redo, resize, scroll, export).
- * Uses pooled tight-AABB offscreen scratch compositing + deterministic stroke.id seeds + paper heightmap
- * for 1:1 visual parity with live drawing at high FPS.
+ * Uses O(1) cached stroke AABBs + LRU pre-rasterized per-stroke offscreen bitmaps (single drawImage blit
+ * per visible stroke!) with automatic tight-AABB fallback for oversized strokes and 1:1 visual parity.
  */
 export function replayStrokes(
   ctx: CanvasRenderingContext2D,
@@ -2201,6 +2372,12 @@ export function replayStrokes(
   const transform = ctx.getTransform();
   const scaleX = Math.max(0.5, Math.hypot(transform.a, transform.b));
   const scaleY = Math.max(0.5, Math.hypot(transform.c, transform.d));
+  const isUniformScale = Math.abs(scaleX - scaleY) < 0.01;
+
+  const viewMinX = scrollX;
+  const viewMinY = scrollY;
+  const viewMaxX = scrollX + width;
+  const viewMaxY = scrollY + height;
 
   const hasScroll = scrollX !== 0 || scrollY !== 0;
   ctx.save();
@@ -2213,39 +2390,23 @@ export function replayStrokes(
     const pts = stroke.points;
     if (pts.length === 0) continue;
 
-    // Compute document-space AABB for culling AND tight offscreen scratch compositing
+    const aabb = getStrokeAABB(stroke);
+    if (!aabb.valid) continue;
+
     const margin = Math.max(36, stroke.brush.size * 3.2);
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      if (p.x < minX) minX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y > maxY) maxY = p.y;
-    }
-
-    const viewMinX = scrollX;
-    const viewMinY = scrollY;
-    const viewMaxX = scrollX + width;
-    const viewMaxY = scrollY + height;
-
     if (
-      maxX + margin < viewMinX ||
-      minX - margin > viewMaxX ||
-      maxY + margin < viewMinY ||
-      minY - margin > viewMaxY
+      aabb.maxX + margin < viewMinX ||
+      aabb.minX - margin > viewMaxX ||
+      aabb.maxY + margin < viewMinY ||
+      aabb.minY - margin > viewMaxY
     ) {
       continue;
     }
 
-    const seed = stroke.id ? hashStrokeId(stroke.id) : 1337 + s * 97;
-    const drawer = new StrokeDrawer(stroke.brush, { seed, paperField });
-
     // Pixel eraser operates directly via destination-out on the ink canvas
     if (stroke.brush.type === 'eraser') {
+      const seed = stroke.id ? hashStrokeId(stroke.id) : 1337 + s * 97;
+      const drawer = new StrokeDrawer(stroke.brush, { seed, paperField });
       drawer.begin(ctx, pts[0]);
       for (let i = 1; i < pts.length; i++) {
         drawer.move(ctx, pts[i]);
@@ -2254,11 +2415,124 @@ export function replayStrokes(
       continue;
     }
 
-    // Clamp scratch box to visible viewport and snap to exact device-pixel grid (zero blur!)
-    const rawMinX = Math.max(viewMinX, minX - margin);
-    const rawMinY = Math.max(viewMinY, minY - margin);
-    const rawMaxX = Math.min(viewMaxX, maxX + margin);
-    const rawMaxY = Math.min(viewMaxY, maxY + margin);
+    // Fast path: blit pre-rasterized stroke bitmap in a single GPU-accelerated drawImage call!
+    const canCache = isUniformScale && Boolean(stroke.id);
+    const cacheKey = canCache
+      ? makeStrokeBitmapKey(stroke.id, paperMaterial, scaleX)
+      : '';
+    if (canCache) {
+      const cached = strokeBitmapCache.get(cacheKey);
+      if (cached) {
+        // Touch LRU order
+        strokeBitmapCache.delete(cacheKey);
+        strokeBitmapCache.set(cacheKey, cached);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = getStrokeCompositeAlpha(stroke.brush);
+        ctx.drawImage(
+          cached.canvas,
+          0,
+          0,
+          cached.wPx,
+          cached.hPx,
+          cached.boxMinX,
+          cached.boxMinY,
+          cached.boxW,
+          cached.boxH
+        );
+        continue;
+      }
+    }
+
+    const seed = stroke.id ? hashStrokeId(stroke.id) : 1337 + s * 97;
+    const drawer = new StrokeDrawer(stroke.brush, { seed, paperField });
+    const finish = stroke.brush.finish ?? 'standard';
+    const hasFinish = finish === 'metallic' || finish === 'glitter';
+
+    // Check if full document-space stroke bounds fit comfortably in a cached tile
+    const fullMinX = Math.floor((aabb.minX - margin) * scaleX) / scaleX;
+    const fullMinY = Math.floor((aabb.minY - margin) * scaleY) / scaleY;
+    const fullMaxX = Math.ceil((aabb.maxX + margin) * scaleX) / scaleX;
+    const fullMaxY = Math.ceil((aabb.maxY + margin) * scaleY) / scaleY;
+    const fullWpx = Math.max(1, Math.round((fullMaxX - fullMinX) * scaleX));
+    const fullHpx = Math.max(1, Math.round((fullMaxY - fullMinY) * scaleY));
+
+    const renderFullForCache =
+      canCache &&
+      fullWpx <= MAX_STROKE_BITMAP_DIM &&
+      fullHpx <= MAX_STROKE_BITMAP_DIM &&
+      fullWpx * fullHpx <= MAX_STROKE_BITMAP_AREA * 1.6;
+
+    if (renderFullForCache) {
+      const scratch = getReplayScratchCanvas(fullWpx, fullHpx);
+      const sCtx = scratch.getContext('2d');
+      if (!sCtx) continue;
+
+      sCtx.setTransform(1, 0, 0, 1, 0, 0);
+      sCtx.clearRect(0, 0, fullWpx, fullHpx);
+      sCtx.setTransform(scaleX, 0, 0, scaleY, -fullMinX * scaleX, -fullMinY * scaleY);
+
+      drawer.begin(sCtx, pts[0]);
+      for (let i = 1; i < pts.length; i++) {
+        drawer.move(sCtx, pts[i]);
+      }
+      drawer.end(sCtx);
+
+      const b = drawer.getBounds();
+      if (!b.valid) continue;
+
+      const cMinX = Math.max(fullMinX, Math.floor((b.minX - 2) * scaleX) / scaleX);
+      const cMinY = Math.max(fullMinY, Math.floor((b.minY - 2) * scaleY) / scaleY);
+      const cMaxX = Math.min(fullMaxX, Math.ceil((b.maxX + 2) * scaleX) / scaleX);
+      const cMaxY = Math.min(fullMaxY, Math.ceil((b.maxY + 2) * scaleY) / scaleY);
+
+      if (hasFinish && cMaxX > cMinX && cMaxY > cMinY) {
+        applyPigmentFinishPass(sCtx, stroke.brush, paperField, cMinX, cMinY, cMaxX, cMaxY);
+      }
+
+      const sxPx = Math.max(0, Math.round((cMinX - fullMinX) * scaleX));
+      const syPx = Math.max(0, Math.round((cMinY - fullMinY) * scaleY));
+      const cwPx = Math.min(fullWpx - sxPx, Math.max(1, Math.round((cMaxX - cMinX) * scaleX)));
+      const chPx = Math.min(fullHpx - syPx, Math.max(1, Math.round((cMaxY - cMinY) * scaleY)));
+      const cBoxW = cwPx / scaleX;
+      const cBoxH = chPx / scaleY;
+
+      if (
+        cwPx > 0 &&
+        chPx > 0 &&
+        cwPx <= MAX_STROKE_BITMAP_DIM &&
+        chPx <= MAX_STROKE_BITMAP_DIM &&
+        cwPx * chPx <= MAX_STROKE_BITMAP_AREA
+      ) {
+        const tile = document.createElement('canvas');
+        tile.width = cwPx;
+        tile.height = chPx;
+        const tCtx = tile.getContext('2d');
+        if (tCtx) {
+          tCtx.drawImage(scratch, sxPx, syPx, cwPx, chPx, 0, 0, cwPx, chPx);
+          putCachedStrokeBitmap(cacheKey, {
+            canvas: tile,
+            boxMinX: cMinX,
+            boxMinY: cMinY,
+            boxW: cBoxW,
+            boxH: cBoxH,
+            wPx: cwPx,
+            hPx: chPx,
+            pixels: cwPx * chPx,
+          });
+        }
+      }
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = getStrokeCompositeAlpha(stroke.brush);
+      ctx.drawImage(scratch, sxPx, syPx, cwPx, chPx, cMinX, cMinY, cBoxW, cBoxH);
+      continue;
+    }
+
+    // Fallback for oversized or non-uniform-scaled strokes: viewport-clamped tight scratch render
+    const rawMinX = Math.max(viewMinX, aabb.minX - margin);
+    const rawMinY = Math.max(viewMinY, aabb.minY - margin);
+    const rawMaxX = Math.min(viewMaxX, aabb.maxX + margin);
+    const rawMaxY = Math.min(viewMaxY, aabb.maxY + margin);
 
     const boxMinX = Math.floor(rawMinX * scaleX) / scaleX;
     const boxMinY = Math.floor(rawMinY * scaleY) / scaleY;
@@ -2283,8 +2557,7 @@ export function replayStrokes(
     }
     drawer.end(sCtx);
 
-    const finish = stroke.brush.finish ?? 'standard';
-    if (finish === 'metallic' || finish === 'glitter') {
+    if (hasFinish) {
       const b = drawer.getBounds();
       if (b.valid) {
         const fMinX = Math.floor(Math.max(viewMinX, b.minX - 2) * scaleX) / scaleX;
@@ -2297,11 +2570,9 @@ export function replayStrokes(
       }
     }
 
-    ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = getStrokeCompositeAlpha(stroke.brush);
     ctx.drawImage(scratch, 0, 0, boxWpx, boxHpx, boxMinX, boxMinY, boxW, boxH);
-    ctx.restore();
   }
 
   ctx.restore();
@@ -2371,6 +2642,24 @@ export function doesSegmentHitStroke(
   const pts = stroke.points;
   if (pts.length === 0) return false;
   const hitR = eraserRadius + Math.max(3, stroke.brush.size * 0.45);
+
+  // Fast O(1) AABB early-reject before inspecting individual stroke segments
+  const aabb = getStrokeAABB(stroke);
+  if (aabb.valid) {
+    const segMinX = ax < bx ? ax : bx;
+    const segMaxX = ax > bx ? ax : bx;
+    const segMinY = ay < by ? ay : by;
+    const segMaxY = ay > by ? ay : by;
+    if (
+      segMaxX + hitR < aabb.minX ||
+      segMinX - hitR > aabb.maxX ||
+      segMaxY + hitR < aabb.minY ||
+      segMinY - hitR > aabb.maxY
+    ) {
+      return false;
+    }
+  }
+
   const hitRSq = hitR * hitR;
 
   if (pts.length === 1) {
@@ -2435,18 +2724,15 @@ export function doesLassoHitStroke(
     if (p.y > maxY) maxY = p.y;
   }
 
-  let sMinX = Infinity;
-  let sMinY = Infinity;
-  let sMaxX = -Infinity;
-  let sMaxY = -Infinity;
-  for (const p of stroke.points) {
-    if (p.x < sMinX) sMinX = p.x;
-    if (p.y < sMinY) sMinY = p.y;
-    if (p.x > sMaxX) sMaxX = p.x;
-    if (p.y > sMaxY) sMaxY = p.y;
-  }
-
-  if (sMaxX < minX || sMinX > maxX || sMaxY < minY || sMinY > maxY) {
+  // Quick O(1) bounding-box reject using cached stroke AABB
+  const aabb = getStrokeAABB(stroke);
+  if (
+    !aabb.valid ||
+    aabb.maxX < minX ||
+    aabb.minX > maxX ||
+    aabb.maxY < minY ||
+    aabb.minY > maxY
+  ) {
     return false;
   }
 

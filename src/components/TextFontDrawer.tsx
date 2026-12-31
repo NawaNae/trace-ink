@@ -1,21 +1,36 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronRight,
   Columns2,
+  Copy,
   Eye,
+  EyeOff,
   FileText,
   FolderOpen,
+  Grid3X3,
   Languages,
+  LayoutGrid,
+  Lock,
   Monitor,
+  Move,
+  MoveHorizontal,
+  MoveVertical,
   Plus,
   Search,
   Sparkles,
   Trash2,
   Type,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -26,12 +41,29 @@ import {
 } from '../data/classics';
 import { getFontOptionById, OPEN_SOURCE_FONTS } from '../data/fonts';
 import { TRACE_COLORS } from '../data/presets';
+import {
+  createDefaultTraceBlock,
+  getTraceRoleMeta,
+  TRACE_BLOCK_ROLES,
+  TRACE_LAYOUT_TEMPLATES,
+  type TraceLayoutTemplate,
+} from '../data/tracePresets';
 import type {
+  CardSettings,
   CustomFontRecord,
   PaperSettings,
+  TraceBlock,
+  TraceBlockAlign,
+  TraceBlockRole,
   TraceMode,
   TraceSettings,
+  WorkspaceMode,
 } from '../types';
+import {
+  isBlockInScope,
+  resolveCurrentTraceScope,
+  type GridFitMetrics,
+} from '../utils/gridFit';
 
 interface LocalFontData {
   family: string;
@@ -45,30 +77,58 @@ declare global {
   }
 }
 
+export type TextDrawerSubTab = 'text' | 'blocks' | 'classics' | 'fonts';
+
 interface TextFontDrawerProps {
+  workspaceMode?: WorkspaceMode;
+  card?: CardSettings;
   trace: TraceSettings;
   paper: PaperSettings;
   customFonts: CustomFontRecord[];
+  gridFitMetrics: GridFitMetrics;
+  traceLayoutMode: boolean;
+  selectedBlockId: string | null;
+  activeSubTab: TextDrawerSubTab;
+  onChangeSubTab: (tab: TextDrawerSubTab) => void;
   onChangeTrace: (next: TraceSettings) => void;
   onChangePaper: (next: PaperSettings) => void;
+  onChangeCard?: (next: CardSettings) => void;
+  onToggleTraceLayoutMode: (next?: boolean) => void;
+  onSelectBlock: (id: string | null) => void;
+  onSnapClassicToGrid: () => void;
   onImportFontFile: (file: File) => Promise<void>;
   onAddSystemFont: (familyName: string) => Promise<void>;
   onDeleteCustomFont: (id: string) => Promise<void>;
   onToast?: (msg: string) => void;
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
+  workspaceMode = 'practice',
+  card,
   trace,
   paper,
   customFonts,
+  gridFitMetrics,
+  traceLayoutMode,
+  selectedBlockId,
+  activeSubTab: subTab,
+  onChangeSubTab: setSubTab,
   onChangeTrace,
   onChangePaper,
+  onChangeCard,
+  onToggleTraceLayoutMode,
+  onSelectBlock,
+  onSnapClassicToGrid,
   onImportFontFile,
   onAddSystemFont,
   onDeleteCustomFont,
   onToast,
 }) => {
-  const [subTab, setSubTab] = useState<'text' | 'classics' | 'fonts'>('text');
+  const isCardMode = workspaceMode === 'card';
   const [classicCategory, setClassicCategory] =
     useState<ClassicCategory>('poetry');
   const [classicQuery, setClassicQuery] = useState('');
@@ -83,6 +143,159 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
 
   const hasLocalFontApi =
     typeof window !== 'undefined' && typeof window.queryLocalFonts === 'function';
+
+  const activeScope = resolveCurrentTraceScope(
+    workspaceMode,
+    card?.activeSide ?? 'front'
+  );
+  const allBlocks = useMemo(() => trace.blocks ?? [], [trace.blocks]);
+  const scopedBlocks = useMemo(
+    () => allBlocks.filter((b) => isBlockInScope(b.scope, activeScope)),
+    [allBlocks, activeScope]
+  );
+
+  const selectedBlock = useMemo(
+    () =>
+      scopedBlocks.find((b) => b.id === selectedBlockId) ??
+      scopedBlocks[0] ??
+      null,
+    [scopedBlocks, selectedBlockId]
+  );
+
+  const autoFitGridEnabled = trace.autoFitGrid !== false;
+  const showBlocks = trace.showBlocks !== false;
+  const classicScaleDiffers =
+    Math.abs(trace.fontScale - gridFitMetrics.recommendedFontScale) > 0.015;
+
+  const updateBlocks = (updater: (prev: TraceBlock[]) => TraceBlock[]) => {
+    const nextBlocks = updater(allBlocks);
+    onChangeTrace({
+      ...trace,
+      blocks: nextBlocks,
+      showBlocks: true,
+    });
+  };
+
+  const updateBlock = (id: string, patch: Partial<TraceBlock>) => {
+    updateBlocks((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, ...patch } : b))
+    );
+  };
+
+  const handleAddBlock = (role: TraceBlockRole) => {
+    const sameRoleCount = scopedBlocks.filter((b) => b.role === role).length;
+    const newBlock = createDefaultTraceBlock(role, {
+      metrics: gridFitMetrics,
+      scope: activeScope,
+      preferredDirection: paper.direction,
+      existingCount: sameRoleCount,
+    });
+    updateBlocks((prev) => [...prev, newBlock]);
+    onSelectBlock(newBlock.id);
+    onToast?.(`已新增「${newBlock.label}」區塊，可點擊調整臨摹位置拖曳`);
+  };
+
+  const handleDuplicateBlock = (block: TraceBlock) => {
+    const copyId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `tb_${Date.now().toString(36)}`;
+    const clone: TraceBlock = {
+      ...block,
+      id: copyId,
+      label: `${block.label} 複製`,
+      x: clamp(Number((block.x + 0.04).toFixed(3)), 0.05, 0.95),
+      y: clamp(Number((block.y + 0.05).toFixed(3)), 0.05, 0.95),
+      locked: false,
+    };
+    updateBlocks((prev) => [...prev, clone]);
+    onSelectBlock(clone.id);
+  };
+
+  const handleDeleteBlock = (id: string) => {
+    const remaining = allBlocks.filter((b) => b.id !== id);
+    onChangeTrace({ ...trace, blocks: remaining });
+    if (selectedBlockId === id) {
+      const nextScoped = remaining.filter((b) =>
+        isBlockInScope(b.scope, activeScope)
+      );
+      onSelectBlock(nextScoped[0]?.id ?? null);
+    }
+  };
+
+  const handleClearScopedBlocks = () => {
+    if (scopedBlocks.length === 0) return;
+    const remaining = allBlocks.filter(
+      (b) => !isBlockInScope(b.scope, activeScope)
+    );
+    onChangeTrace({ ...trace, blocks: remaining });
+    onSelectBlock(null);
+    if (traceLayoutMode) onToggleTraceLayoutMode(false);
+    onToast?.('已清空目前畫布的所有自由區塊');
+  };
+
+  const handleApplyTemplate = (tpl: TraceLayoutTemplate) => {
+    const generated = tpl.build(gridFitMetrics, activeScope);
+    const otherScopeBlocks = allBlocks.filter(
+      (b) => !isBlockInScope(b.scope, activeScope)
+    );
+    const nextBlocks = tpl.replacesClassicTrace
+      ? [...otherScopeBlocks, ...generated]
+      : [...allBlocks, ...generated];
+
+    onChangeTrace({
+      ...trace,
+      blocks: nextBlocks,
+      showBlocks: true,
+      ...(tpl.replacesClassicTrace && !isCardMode ? { mode: 'free' } : {}),
+    });
+
+    if (tpl.replacesClassicTrace && isCardMode && card && onChangeCard) {
+      onChangeCard({ ...card, showTrace: false });
+    }
+
+    onSelectBlock(generated[0]?.id ?? null);
+    onToast?.(`已套用「${tpl.name}」`);
+  };
+
+  const handleSnapBlockToGrid = (block: TraceBlock) => {
+    updateBlock(block.id, {
+      fontSize: gridFitMetrics.recommendedFontSize,
+      lineHeight: gridFitMetrics.recommendedLineHeight,
+      letterSpacing: gridFitMetrics.recommendedLetterSpacing,
+      autoFitToGrid: true,
+    });
+    onToast?.(
+      `「${block.label}」已貼合格子（${gridFitMetrics.recommendedFontSize}px）`
+    );
+  };
+
+  const handleSnapAllBodyBlocksToGrid = () => {
+    updateBlocks((prev) =>
+      prev.map((b) => {
+        if (!isBlockInScope(b.scope, activeScope)) return b;
+        if (b.role === 'body' || b.autoFitToGrid) {
+          return {
+            ...b,
+            fontSize: gridFitMetrics.recommendedFontSize,
+            lineHeight: gridFitMetrics.recommendedLineHeight,
+            letterSpacing: gridFitMetrics.recommendedLetterSpacing,
+            autoFitToGrid: true,
+          };
+        }
+        return b;
+      })
+    );
+    onToast?.(`已將內文區塊貼合格子（${gridFitMetrics.recommendedFontSize}px）`);
+  };
+
+  const nudgeSelectedBlock = (dx: number, dy: number) => {
+    if (!selectedBlock || selectedBlock.locked) return;
+    updateBlock(selectedBlock.id, {
+      x: Number(clamp(selectedBlock.x + dx, 0.02, 0.98).toFixed(3)),
+      y: Number(clamp(selectedBlock.y + dy, 0.02, 0.98).toFixed(3)),
+    });
+  };
 
   const moveFont = (index: number, delta: -1 | 1) => {
     const next = [...trace.fontStack];
@@ -212,65 +425,798 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
     }
   };
 
+  const scopeLabel =
+    activeScope === 'card-front'
+      ? '卡片正面'
+      : activeScope === 'card-back'
+        ? '卡片背面'
+        : '練字畫布';
+
+  const bgClassicTraceOn = isCardMode
+    ? Boolean(card?.showTrace)
+    : trace.mode === 'overlay';
+
+  const toggleBgClassicTrace = () => {
+    if (isCardMode && card && onChangeCard) {
+      onChangeCard({ ...card, showTrace: !card.showTrace });
+      return;
+    }
+    onChangeTrace({
+      ...trace,
+      mode: trace.mode === 'overlay' ? 'free' : 'overlay',
+    });
+  };
+
   return (
     <div className="space-y-4">
-      {/* Mode Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-xl border border-stone-200/80">
-        {modeOptions.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onChangeTrace({ ...trace, mode: m.id })}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition ${
-              trace.mode === m.id
-                ? 'bg-stone-900 text-amber-50 shadow-sm'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            {m.icon}
-            {m.label}
-          </button>
-        ))}
-      </div>
+      {/* Classic Mode Switcher (Practice Mode) */}
+      {!isCardMode && (
+        <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-xl border border-stone-200/80">
+          {modeOptions.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onChangeTrace({ ...trace, mode: m.id })}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition ${
+                trace.mode === m.id
+                  ? 'bg-stone-900 text-amber-50 shadow-sm'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              {m.icon}
+              {m.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {/* Sub-navigation */}
-      <div className="flex border-b border-stone-200 text-xs font-medium">
+      {/* Sub-navigation (4 clean tabs) */}
+      <div className="grid grid-cols-4 border-b border-stone-200 text-[11px] font-medium">
         <button
           type="button"
-          onClick={() => setSubTab('text')}
-          className={`flex-1 py-2 border-b-2 transition flex items-center justify-center gap-1 ${
-            subTab === 'text'
-              ? 'border-stone-900 text-stone-900'
+          onClick={() => setSubTab('blocks')}
+          className={`py-2 border-b-2 transition flex items-center justify-center gap-1 ${
+            subTab === 'blocks'
+              ? 'border-amber-600 text-amber-800 font-semibold'
               : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
-          <FileText className="w-3.5 h-3.5" /> 文本與臨摹
+          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+          <span>自由排版</span>
+          {scopedBlocks.length > 0 && (
+            <span className="px-1 rounded-full bg-amber-600 text-white text-[9px] font-mono leading-tight">
+              {scopedBlocks.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('text')}
+          className={`py-2 border-b-2 transition flex items-center justify-center gap-1 ${
+            subTab === 'text'
+              ? 'border-stone-900 text-stone-900 font-semibold'
+              : 'border-transparent text-stone-500 hover:text-stone-700'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5 shrink-0" />
+          <span>一般臨摹</span>
         </button>
         <button
           type="button"
           onClick={() => setSubTab('classics')}
-          className={`flex-1 py-2 border-b-2 transition flex items-center justify-center gap-1 ${
+          className={`py-2 border-b-2 transition flex items-center justify-center gap-1 ${
             subTab === 'classics'
-              ? 'border-stone-900 text-stone-900'
+              ? 'border-stone-900 text-stone-900 font-semibold'
               : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
-          <BookOpen className="w-3.5 h-3.5" /> 經典文庫
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+          <span>經典文庫</span>
         </button>
         <button
           type="button"
           onClick={() => setSubTab('fonts')}
-          className={`flex-1 py-2 border-b-2 transition flex items-center justify-center gap-1 ${
+          className={`py-2 border-b-2 transition flex items-center justify-center gap-1 ${
             subTab === 'fonts'
-              ? 'border-stone-900 text-stone-900'
+              ? 'border-stone-900 text-stone-900 font-semibold'
               : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
-          <Type className="w-3.5 h-3.5" /> 多字體排序
+          <Type className="w-3.5 h-3.5 shrink-0" />
+          <span>字體</span>
         </button>
       </div>
 
-      {/* TAB 1: Custom Text + OpenCC + Trace Styling */}
+      {/* TAB 0: Free-Position Multi-Block Tracing Editor (標題 / 內文 / 署名 / 自訂) */}
+      {subTab === 'blocks' && (
+        <div className="space-y-3.5">
+          {/* Primary Layout / Move Mode Toggle */}
+          <div className="rounded-2xl p-3 bg-gradient-to-br from-amber-50 to-stone-50 border border-amber-200/90 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-stone-800 flex items-center gap-1.5">
+                  <Move className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{scopeLabel} · 自由臨摹區塊</span>
+                </div>
+                <p className="text-[10px] text-stone-500 mt-0.5">
+                  支援同時預覽標題、內文與署名，各有獨立字級、位置與字體
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeTrace({ ...trace, showBlocks: !showBlocks })
+                }
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition shrink-0 flex items-center gap-1 ${
+                  showBlocks
+                    ? 'bg-stone-900 text-amber-50 border-stone-900'
+                    : 'bg-white text-stone-500 border-stone-300'
+                }`}
+                title="切換顯示或隱藏所有自由臨摹區塊"
+              >
+                {showBlocks ? (
+                  <>
+                    <Eye className="w-3 h-3" /> 顯示
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3 h-3" /> 隱藏
+                  </>
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onToggleTraceLayoutMode()}
+              className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs ${
+                traceLayoutMode
+                  ? 'bg-amber-500 hover:bg-amber-400 text-stone-950 ring-2 ring-amber-400/50'
+                  : 'bg-stone-900 hover:bg-stone-800 text-amber-50'
+              }`}
+            >
+              {traceLayoutMode ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>完成位置調整（返回書寫模式）</span>
+                </>
+              ) : (
+                <>
+                  <Move className="w-3.5 h-3.5" />
+                  <span>調整臨摹位置（在畫布直接拖曳）</span>
+                </>
+              )}
+            </button>
+
+            {/* Grid-fit status + Classic background trace switch */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-amber-200/60 text-[11px]">
+              <span className="text-stone-600 truncate flex items-center gap-1">
+                <Grid3X3 className="w-3 h-3 text-amber-700 shrink-0" />
+                <span className="truncate">{gridFitMetrics.label}</span>
+              </span>
+              <button
+                type="button"
+                onClick={toggleBgClassicTrace}
+                className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 transition ${
+                  bgClassicTraceOn
+                    ? 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100'
+                    : 'bg-stone-100 border-stone-200 text-stone-400 hover:text-stone-600'
+                }`}
+                title="切換背景原本的單一臨摹字顯示"
+              >
+                原字帖：{bgClassicTraceOn ? '開' : '關'}
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Add Block Buttons */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-semibold text-stone-600">
+                新增獨立臨摹區塊
+              </span>
+              {gridFitMetrics.hasGrid && scopedBlocks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSnapAllBodyBlocksToGrid}
+                  className="text-[10px] font-semibold text-amber-700 hover:text-amber-900 flex items-center gap-0.5"
+                >
+                  <Grid3X3 className="w-3 h-3" />
+                  內文貼合格子
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {TRACE_BLOCK_ROLES.map((role) => (
+                <button
+                  key={role.id}
+                  type="button"
+                  onClick={() => handleAddBlock(role.id)}
+                  className="flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl bg-white hover:bg-amber-50 border border-stone-200 hover:border-amber-400 text-xs font-semibold text-stone-800 transition shadow-2xs"
+                >
+                  <Plus className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span>{role.shortLabel}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Quick Layout Presets */}
+          <div>
+            <span className="block text-[11px] font-semibold text-stone-600 mb-1.5">
+              一鍵套用常用版型
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {TRACE_LAYOUT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => handleApplyTemplate(tpl)}
+                  className="text-left p-2 rounded-xl bg-stone-50 hover:bg-amber-50/80 border border-stone-200 hover:border-amber-400 transition"
+                >
+                  <div className="text-[11px] font-semibold text-stone-800 leading-snug">
+                    {tpl.name}
+                  </div>
+                  <div className="text-[10px] text-stone-500 line-clamp-1 mt-0.5">
+                    {tpl.description}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Active Blocks List */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-stone-600">
+                目前區塊 ({scopedBlocks.length})
+              </span>
+              {scopedBlocks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearScopedBlocks}
+                  className="text-[10px] text-stone-400 hover:text-red-600 transition"
+                >
+                  清空全部
+                </button>
+              )}
+            </div>
+
+            {scopedBlocks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-4 text-center text-xs text-stone-500">
+                尚未新增自由區塊。可點上方「＋標題 / ＋內文 / ＋署名」或一鍵套用版型！
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                {scopedBlocks.map((block) => {
+                  const isSelected = selectedBlock?.id === block.id;
+                  const roleMeta = getTraceRoleMeta(block.role);
+                  const fontName = block.fontId
+                    ? (getFontOptionById(block.fontId)?.name.split(' ')[0] ?? '自訂字體')
+                    : '預設字體';
+
+                  return (
+                    <div
+                      key={block.id}
+                      onClick={() => onSelectBlock(block.id)}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border cursor-pointer transition ${
+                        isSelected
+                          ? 'bg-amber-50/90 border-amber-500 shadow-2xs'
+                          : 'bg-white border-stone-200 hover:border-stone-300'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-1.5 py-0.2 rounded-md border text-[10px] font-semibold shrink-0 ${roleMeta.badgeClass}`}
+                          >
+                            {block.label || roleMeta.label}
+                          </span>
+                          <span className="text-[10px] font-mono text-stone-500 shrink-0">
+                            {Math.round(block.fontSize)}px
+                          </span>
+                          <span className="text-[10px] text-stone-400 truncate">
+                            {fontName}
+                          </span>
+                        </div>
+                        <div className="text-xs text-stone-700 truncate mt-0.5">
+                          {block.text.replace(/\n+/g, ' ') || '（空白）'}
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-0.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(block.id, { visible: !block.visible })
+                          }
+                          className="p-1 rounded-lg hover:bg-stone-200/80 text-stone-500"
+                          title={block.visible ? '隱藏區塊' : '顯示區塊'}
+                        >
+                          {block.visible ? (
+                            <Eye className="w-3.5 h-3.5" />
+                          ) : (
+                            <EyeOff className="w-3.5 h-3.5 opacity-45" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(block.id, { locked: !block.locked })
+                          }
+                          className="p-1 rounded-lg hover:bg-stone-200/80 text-stone-500"
+                          title={block.locked ? '解除位置鎖定' : '鎖定位置避免誤拖'}
+                        >
+                          {block.locked ? (
+                            <Lock className="w-3.5 h-3.5 text-amber-700" />
+                          ) : (
+                            <Unlock className="w-3.5 h-3.5 opacity-45" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateBlock(block)}
+                          className="p-1 rounded-lg hover:bg-stone-200/80 text-stone-500"
+                          title="複製區塊"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBlock(block.id)}
+                          className="p-1 rounded-lg hover:bg-red-100 text-stone-400 hover:text-red-600"
+                          title="刪除區塊"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Selected Block Detailed Inspector */}
+          {selectedBlock && (
+            <div className="space-y-3 rounded-2xl p-3.5 bg-stone-50 border border-stone-200/90">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-stone-800">
+                  編輯區塊：{selectedBlock.label}
+                </span>
+                <div className="flex items-center gap-1">
+                  {TRACE_BLOCK_ROLES.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() =>
+                        updateBlock(selectedBlock.id, {
+                          role: r.id,
+                          label: r.label,
+                        })
+                      }
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition ${
+                        selectedBlock.role === r.id
+                          ? 'bg-stone-900 text-amber-50 border-stone-900'
+                          : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+                      }`}
+                    >
+                      {r.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Label + Text Content */}
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={selectedBlock.label}
+                  onChange={(e) =>
+                    updateBlock(selectedBlock.id, { label: e.target.value })
+                  }
+                  placeholder="區塊名稱（如：主標題、內文、落款）"
+                  className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:outline-none focus:border-stone-500"
+                />
+                <textarea
+                  rows={3}
+                  value={selectedBlock.text}
+                  onChange={(e) =>
+                    updateBlock(selectedBlock.id, { text: e.target.value })
+                  }
+                  placeholder="輸入此區塊的臨摹文字（支援多行換行）..."
+                  className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-stone-500 resize-none"
+                />
+              </div>
+
+              {/* Per-block Font Selector */}
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  區塊專屬字體
+                </label>
+                <select
+                  value={selectedBlock.fontId}
+                  onChange={(e) =>
+                    updateBlock(selectedBlock.id, { fontId: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:outline-none focus:border-stone-500"
+                >
+                  <option value="">跟隨全域字體排序</option>
+                  {customFonts.length > 0 && (
+                    <optgroup label="已匯入本機 / 系統字體">
+                      {customFonts.map((cf) => (
+                        <option key={cf.id} value={cf.id}>
+                          {cf.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="內建開源書法字體">
+                    {OPEN_SOURCE_FONTS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              {/* Per-block Font Size + Snap to Grid */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-stone-600 font-medium">字體大小</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-stone-700 font-semibold">
+                      {Math.round(selectedBlock.fontSize)} px
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSnapBlockToGrid(selectedBlock)}
+                      className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-semibold border border-amber-300 transition flex items-center gap-0.5"
+                      title={`套用目前格子/行距建議字級（${gridFitMetrics.recommendedFontSize}px）`}
+                    >
+                      <Grid3X3 className="w-2.5 h-2.5" />
+                      貼合格子 ({gridFitMetrics.recommendedFontSize}px)
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={12}
+                  max={160}
+                  step={1}
+                  value={Math.round(selectedBlock.fontSize)}
+                  onChange={(e) =>
+                    updateBlock(selectedBlock.id, {
+                      fontSize: Number(e.target.value),
+                      autoFitToGrid: false,
+                    })
+                  }
+                  className="w-full accent-stone-900"
+                />
+                {gridFitMetrics.hasGrid && (
+                  <label className="flex items-center justify-between text-[11px] text-stone-600 cursor-pointer pt-0.5">
+                    <span>切換格線 / 卡片時此區塊自動塞進格子</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedBlock.autoFitToGrid)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (checked) {
+                          handleSnapBlockToGrid(selectedBlock);
+                        } else {
+                          updateBlock(selectedBlock.id, {
+                            autoFitToGrid: false,
+                          });
+                        }
+                      }}
+                      className="w-3.5 h-3.5 accent-amber-600 rounded"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {/* Direction + Alignment */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex rounded-xl border border-stone-200 overflow-hidden bg-white">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBlock(selectedBlock.id, { direction: 'horizontal' })
+                    }
+                    className={`flex-1 py-1.5 text-[11px] font-semibold flex items-center justify-center gap-1 transition ${
+                      selectedBlock.direction === 'horizontal'
+                        ? 'bg-stone-900 text-amber-50'
+                        : 'text-stone-600 hover:bg-stone-100'
+                    }`}
+                  >
+                    <MoveHorizontal className="w-3 h-3" /> 橫排
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBlock(selectedBlock.id, { direction: 'vertical' })
+                    }
+                    className={`flex-1 py-1.5 text-[11px] font-semibold flex items-center justify-center gap-1 transition ${
+                      selectedBlock.direction === 'vertical'
+                        ? 'bg-stone-900 text-amber-50'
+                        : 'text-stone-600 hover:bg-stone-100'
+                    }`}
+                  >
+                    <MoveVertical className="w-3 h-3" /> 直排
+                  </button>
+                </div>
+
+                <div className="flex rounded-xl border border-stone-200 overflow-hidden bg-white">
+                  {(
+                    [
+                      { id: 'left', icon: <AlignLeft className="w-3.5 h-3.5" />, label: '靠左' },
+                      { id: 'center', icon: <AlignCenter className="w-3.5 h-3.5" />, label: '置中' },
+                      { id: 'right', icon: <AlignRight className="w-3.5 h-3.5" />, label: '靠右' },
+                    ] as { id: TraceBlockAlign; icon: React.ReactNode; label: string }[]
+                  ).map((al) => (
+                    <button
+                      key={al.id}
+                      type="button"
+                      onClick={() =>
+                        updateBlock(selectedBlock.id, { align: al.id })
+                      }
+                      title={al.label}
+                      className={`flex-1 py-1.5 flex items-center justify-center transition ${
+                        selectedBlock.align === al.id
+                          ? 'bg-amber-600 text-white'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      {al.icon}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Position Sliders & 4-Way Nudge */}
+              <div className="space-y-2 pt-1.5 border-t border-stone-200/80">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-stone-600">位置座標與微調</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateBlock(selectedBlock.id, { x: 0.5 })}
+                      className="px-1.5 py-0.5 rounded bg-white border border-stone-200 hover:border-stone-400 text-[10px] text-stone-700"
+                    >
+                      水平置中
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateBlock(selectedBlock.id, { y: 0.5 })}
+                      className="px-1.5 py-0.5 rounded bg-white border border-stone-200 hover:border-stone-400 text-[10px] text-stone-700"
+                    >
+                      垂直置中
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-stone-500">
+                      <span>左右 X</span>
+                      <span className="font-mono">
+                        {Math.round(selectedBlock.x * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.02}
+                      max={0.98}
+                      step={0.01}
+                      value={selectedBlock.x}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, {
+                          x: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-stone-900"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-stone-500">
+                      <span>上下 Y</span>
+                      <span className="font-mono">
+                        {Math.round(selectedBlock.y * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.02}
+                      max={0.98}
+                      step={0.01}
+                      value={selectedBlock.y}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, {
+                          y: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-stone-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => nudgeSelectedBlock(-0.015, 0)}
+                    className="p-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-400 text-stone-700"
+                    title="左移"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSelectedBlock(0, -0.015)}
+                    className="p-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-400 text-stone-700"
+                    title="上移"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSelectedBlock(0, 0.015)}
+                    className="p-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-400 text-stone-700"
+                    title="下移"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSelectedBlock(0.015, 0)}
+                    className="p-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-400 text-stone-700"
+                    title="右移"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Letter Spacing & Line Height */}
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-stone-200/80">
+                <div>
+                  <div className="flex justify-between text-[10px] text-stone-500">
+                    <span>字距</span>
+                    <span className="font-mono">
+                      {selectedBlock.letterSpacing.toFixed(2)}em
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-0.05}
+                    max={0.6}
+                    step={0.02}
+                    value={selectedBlock.letterSpacing}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, {
+                        letterSpacing: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-stone-900"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[10px] text-stone-500">
+                    <span>行距</span>
+                    <span className="font-mono">
+                      {selectedBlock.lineHeight.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={2.4}
+                    step={0.05}
+                    value={selectedBlock.lineHeight}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, {
+                        lineHeight: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-stone-900"
+                  />
+                </div>
+              </div>
+
+              {/* Per-block Opacity & Color Override */}
+              <div className="space-y-2 pt-1 border-t border-stone-200/80">
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-stone-500 mb-0.5">
+                    <span>區塊透明度</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono">
+                        {Math.round(
+                          (selectedBlock.opacity ?? trace.opacity) * 100
+                        )}
+                        %
+                      </span>
+                      {selectedBlock.opacity !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(selectedBlock.id, {
+                              opacity: undefined,
+                            })
+                          }
+                          className="text-amber-700 hover:underline"
+                        >
+                          跟隨全域
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.95}
+                    step={0.03}
+                    value={selectedBlock.opacity ?? trace.opacity}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, {
+                        opacity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-stone-900"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-stone-500">區塊顏色</span>
+                  <div className="flex items-center gap-1.5">
+                    {selectedBlock.color && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateBlock(selectedBlock.id, { color: undefined })
+                        }
+                        className="text-[10px] text-amber-700 hover:underline mr-1"
+                      >
+                        跟隨全域
+                      </button>
+                    )}
+                    {TRACE_COLORS.slice(0, 4).map((c) => (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        onClick={() =>
+                          updateBlock(selectedBlock.id, { color: c.hex })
+                        }
+                        title={c.name}
+                        className={`w-5 h-5 rounded-full border ${
+                          (selectedBlock.color ?? trace.color).toLowerCase() ===
+                          c.hex
+                            ? 'border-stone-900 scale-110'
+                            : 'border-stone-300'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={selectedBlock.color || trace.color}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, { color: e.target.value })
+                      }
+                      className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
+                      title="自訂區塊顏色"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 1: Custom Text + OpenCC + Trace Styling + Auto-Fit Grid */}
       {subTab === 'text' && (
         <div className="space-y-4">
           {/* OpenCC Script Conversion Toggle (繁 / 简) */}
@@ -339,8 +1285,43 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
             />
           </div>
 
-          {/* Trace Overlay Controls */}
+          {/* Trace Overlay Controls + Auto-Fit Grid */}
           <div className="space-y-3 bg-stone-50 rounded-2xl p-3.5 border border-stone-200/70">
+            {/* Auto-Fit to Grid / Ruled Card Toggle */}
+            <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-2.5 space-y-1.5">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
+                  <Grid3X3 className="w-3.5 h-3.5 text-amber-700" />
+                  自動塞進格子 / 卡片橫線
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoFitGridEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    if (checked) {
+                      onSnapClassicToGrid();
+                    } else {
+                      onChangeTrace({ ...trace, autoFitGrid: false });
+                    }
+                  }}
+                  className="w-4 h-4 accent-amber-600 rounded"
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-amber-900/80">
+                <span className="truncate">{gridFitMetrics.label}</span>
+                {(!autoFitGridEnabled || classicScaleDiffers) && (
+                  <button
+                    type="button"
+                    onClick={onSnapClassicToGrid}
+                    className="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold shrink-0 transition"
+                  >
+                    貼合格子
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-stone-600 font-medium">臨摹字透明度</span>
@@ -362,20 +1343,42 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
             </div>
 
             <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-stone-600 font-medium">字體佔格比例</span>
-                <span className="font-mono text-stone-500">
-                  {Math.round(trace.fontScale * 100)}%
+              <div className="flex justify-between items-center text-xs mb-1">
+                <span className="text-stone-600 font-medium">
+                  字體佔格比例
+                  {autoFitGridEnabled && (
+                    <span className="ml-1.5 text-[10px] text-amber-700 font-semibold">
+                      (自動)
+                    </span>
+                  )}
                 </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-stone-500">
+                    {Math.round(trace.fontScale * 100)}%
+                  </span>
+                  {(!autoFitGridEnabled || classicScaleDiffers) && (
+                    <button
+                      type="button"
+                      onClick={onSnapClassicToGrid}
+                      className="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-semibold border border-amber-300 transition"
+                    >
+                      貼合格子
+                    </button>
+                  )}
+                </div>
               </div>
               <input
                 type="range"
                 min={0.5}
                 max={0.95}
-                step={0.02}
+                step={0.01}
                 value={trace.fontScale}
                 onChange={(e) =>
-                  onChangeTrace({ ...trace, fontScale: Number(e.target.value) })
+                  onChangeTrace({
+                    ...trace,
+                    fontScale: Number(e.target.value),
+                    autoFitGrid: false,
+                  })
                 }
                 className="w-full accent-stone-900"
               />
@@ -424,6 +1427,19 @@ export const TextFontDrawer: React.FC<TextFontDrawerProps> = ({
               />
             </label>
           </div>
+
+          {/* Quick Jump to Multi-Block Layout */}
+          <button
+            type="button"
+            onClick={() => setSubTab('blocks')}
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200/90 text-xs font-semibold text-amber-950 transition"
+          >
+            <span className="flex items-center gap-1.5">
+              <LayoutGrid className="w-3.5 h-3.5 text-amber-700" />
+              需要標題、內文、署名自由定位臨摹？
+            </span>
+            <ChevronRight className="w-4 h-4 text-amber-700 shrink-0" />
+          </button>
         </div>
       )}
 

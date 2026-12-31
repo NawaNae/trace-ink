@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Eye,
   FlipHorizontal2,
@@ -7,12 +7,14 @@ import {
   Heart,
   Mail,
   Palette,
+  Sparkles,
   Stamp,
 } from 'lucide-react';
 import {
   CARD_GREETING_PRESETS,
   CARD_SHAPES,
   CARD_STAMP_OPTIONS,
+  CARD_STYLES,
   PAPER_MATERIALS,
   paperHasGoldFlakes,
 } from '../data/presets';
@@ -22,6 +24,7 @@ import type {
   CardSettings,
   CardShape,
   CardSide,
+  CardStyle,
   PaperMaterial,
   PaperSettings,
 } from '../types';
@@ -147,6 +150,166 @@ function ShapeGlyph({ shape, active }: { shape: CardShape; active: boolean }) {
   }
 }
 
+function StylePreviewThumb({ style }: { style: CardStyle }) {
+  switch (style) {
+    case 'classic':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-stone-200/90 bg-[#faf5eb] shrink-0">
+          <rect x="6" y="6" width="52" height="30" rx="2" fill="none" stroke="#c2b29c" strokeWidth="1" />
+          <line x1="20" y1="18" x2="44" y2="18" stroke="#c7b8a3" strokeWidth="1.2" strokeLinecap="round" />
+          <line x1="25" y1="24" x2="39" y2="24" stroke="#d6c8b6" strokeWidth="1.1" strokeLinecap="round" />
+        </svg>
+      );
+    case 'christmas':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-emerald-200/80 bg-[#f6f1e6] shrink-0">
+          {/* Holly top-left */}
+          <ellipse cx="10" cy="9" rx="4.5" ry="2" transform="rotate(-25 10 9)" fill="#2a644a" />
+          <ellipse cx="13" cy="12" rx="4" ry="1.8" transform="rotate(30 13 12)" fill="#3b7f60" />
+          <circle cx="10" cy="11" r="1.5" fill="#c92e2e" />
+          <circle cx="12.5" cy="10" r="1.3" fill="#c92e2e" />
+          {/* Snowflakes */}
+          <circle cx="24" cy="9" r="1" fill="#89a9c2" />
+          <circle cx="38" cy="12" r="1.2" fill="#89a9c2" />
+          <circle cx="14" cy="31" r="1.2" fill="#89a9c2" />
+          {/* Pine tree right */}
+          <rect x="46.5" y="32" width="3" height="5" rx="0.8" fill="#754c2e" />
+          <polygon points="48,11 39,23 57,23" fill="#2d7255" />
+          <polygon points="48,17 37,33 59,33" fill="#1f5740" />
+          <circle cx="48" cy="10" r="2.2" fill="#e5b342" />
+          <circle cx="45" cy="24" r="1.3" fill="#d13838" />
+          <circle cx="51" cy="28" r="1.3" fill="#efc45e" />
+          <circle cx="44" cy="29" r="1.2" fill="#efc45e" />
+        </svg>
+      );
+    case 'birthdayCake':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-rose-200/80 bg-[#fbf5ec] shrink-0">
+          {/* Bunting */}
+          <path d="M2 10 Q18 14 32 4 Q46 14 62 10" fill="none" stroke="#b39b84" strokeWidth="0.8" />
+          <polygon points="8,10 14,11 11,16" fill="#e57e78" />
+          <polygon points="16,10 22,9 19,15" fill="#efc05a" />
+          <polygon points="42,9 48,10 45,15" fill="#78b393" />
+          <polygon points="50,11 56,10 53,16" fill="#7aabcf" />
+          {/* Cake */}
+          <ellipse cx="46" cy="36" rx="12" ry="2" fill="#d4be9e" />
+          <rect x="36" y="27" width="20" height="9" rx="1.5" fill="#f3d6b4" />
+          <rect x="39" y="20" width="14" height="7" rx="1.5" fill="#f4c5b8" />
+          <path d="M39 20 H53 V22.5 Q51 24 49.5 22.5 Q47.5 24.5 46 22.5 Q44 24.5 42.5 22.5 Q40.5 24 39 22.5 Z" fill="#fffaf3" />
+          {/* Candles */}
+          <rect x="42" y="15" width="1.6" height="5" fill="#e57e78" />
+          <rect x="45.2" y="14" width="1.6" height="6" fill="#78b393" />
+          <rect x="48.4" y="15" width="1.6" height="5" fill="#7aabcf" />
+          <circle cx="42.8" cy="13.5" r="1.2" fill="#f59e0b" />
+          <circle cx="46" cy="12.5" r="1.3" fill="#f59e0b" />
+          <circle cx="49.2" cy="13.5" r="1.2" fill="#f59e0b" />
+          {/* Confetti */}
+          <circle cx="14" cy="24" r="1.3" fill="#e57e78" opacity="0.7" />
+          <circle cx="22" cy="32" r="1.2" fill="#78b393" opacity="0.7" />
+          <circle cx="26" cy="20" r="1" fill="#efc05a" opacity="0.8" />
+        </svg>
+      );
+    case 'washiPastel':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-pink-200/80 bg-[#fcf8f1] shrink-0">
+          <rect x="-4" y="4" width="24" height="7" transform="rotate(-35 8 8)" fill="#f2b8c0" opacity="0.84" />
+          <rect x="0" y="11" width="18" height="5" transform="rotate(-8 9 13)" fill="#f5dca4" opacity="0.8" />
+          <rect x="44" y="4" width="22" height="6.5" transform="rotate(36 55 8)" fill="#bcd7ec" opacity="0.84" />
+          <rect x="43" y="30" width="24" height="7" transform="rotate(-35 55 34)" fill="#b7decb" opacity="0.86" />
+          <rect x="-2" y="31" width="20" height="6" transform="rotate(34 8 34)" fill="#f5dca4" opacity="0.82" />
+          <rect x="23" y="2" width="18" height="4.5" transform="rotate(-2 32 4)" fill="#b7decb" opacity="0.76" />
+        </svg>
+      );
+    case 'washiBotanical':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-emerald-200/80 bg-[#faf6ee] shrink-0">
+          <rect x="5" y="3" width="50" height="7" transform="rotate(-1.2 30 6)" fill="#cfe0ce" opacity="0.88" />
+          <circle cx="16" cy="6.5" r="1.4" fill="#fff8f0" />
+          <circle cx="30" cy="6.2" r="1.4" fill="#fff8f0" />
+          <circle cx="44" cy="5.8" r="1.4" fill="#fff8f0" />
+          <rect x="9" y="32" width="50" height="7" transform="rotate(1.2 34 35)" fill="#ebd0ce" opacity="0.86" />
+          <circle cx="20" cy="35.2" r="1.4" fill="#fff8f0" />
+          <circle cx="34" cy="35.5" r="1.4" fill="#fff8f0" />
+          <circle cx="48" cy="35.8" r="1.4" fill="#fff8f0" />
+          <rect x="0" y="6" width="16" height="4.5" transform="rotate(-42 8 8)" fill="#e6d7be" opacity="0.85" />
+          <rect x="48" y="31" width="16" height="4.5" transform="rotate(-42 56 33)" fill="#e6d7be" opacity="0.85" />
+        </svg>
+      );
+    case 'washiStarryGold':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-indigo-200/80 bg-[#f9f4ea] shrink-0">
+          <rect x="-4" y="4" width="26" height="7.5" transform="rotate(-35 9 8)" fill="#263456" opacity="0.9" />
+          <rect x="2" y="12" width="18" height="4.5" transform="rotate(-5 11 14)" fill="#e6d6b5" opacity="0.86" />
+          <rect x="43" y="4" width="23" height="6.5" transform="rotate(36 54 8)" fill="#4a3860" opacity="0.88" />
+          <rect x="42" y="30" width="26" height="7.5" transform="rotate(-35 55 34)" fill="#263456" opacity="0.9" />
+          <rect x="-2" y="31" width="20" height="6" transform="rotate(35 8 34)" fill="#4a3860" opacity="0.86" />
+          <circle cx="10" cy="8" r="1.3" fill="#f3d27a" />
+          <circle cx="53" cy="8" r="1.2" fill="#f3d27a" />
+          <circle cx="54" cy="34" r="1.3" fill="#f3d27a" />
+          <circle cx="19" cy="15" r="1" fill="#d4a238" />
+        </svg>
+      );
+    case 'botanicalWreath':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-emerald-200/80 bg-[#fbf8f1] shrink-0">
+          <rect x="6" y="5" width="52" height="32" rx="2" fill="none" stroke="#8fb098" strokeWidth="0.7" opacity="0.5" />
+          {/* Top-left eucalyptus sprig */}
+          <path d="M5 7 Q16 5 26 14" fill="none" stroke="#567860" strokeWidth="1" />
+          <ellipse cx="12" cy="5.5" rx="3" ry="1.4" transform="rotate(-35 12 5.5)" fill="#6c967a" opacity="0.8" />
+          <ellipse cx="18" cy="10" rx="3" ry="1.4" transform="rotate(30 18 10)" fill="#8fb098" opacity="0.8" />
+          <circle cx="9" cy="11" r="2.2" fill="#f2c8c2" />
+          <circle cx="9" cy="11" r="0.8" fill="#cfa34e" />
+          {/* Bottom-right sprig */}
+          <path d="M59 35 Q48 37 38 28" fill="none" stroke="#567860" strokeWidth="1" />
+          <ellipse cx="52" cy="36.5" rx="3" ry="1.4" transform="rotate(-35 52 36.5)" fill="#6c967a" opacity="0.8" />
+          <ellipse cx="46" cy="32" rx="3" ry="1.4" transform="rotate(30 46 32)" fill="#8fb098" opacity="0.8" />
+          <circle cx="55" cy="31" r="2.2" fill="#f2c8c2" />
+          <circle cx="55" cy="31" r="0.8" fill="#cfa34e" />
+        </svg>
+      );
+    case 'starryNight':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-indigo-200/80 bg-[#f6f3ec] shrink-0">
+          {/* Constellation */}
+          <polyline points="9,12 17,8 22,14 14,19" fill="none" stroke="#4a6194" strokeWidth="0.7" opacity="0.5" />
+          <circle cx="9" cy="12" r="1.2" fill="#4a6194" />
+          <circle cx="17" cy="8" r="1.5" fill="#c99b3c" />
+          <circle cx="22" cy="14" r="1.1" fill="#4a6194" />
+          <circle cx="14" cy="19" r="1.1" fill="#4a6194" />
+          {/* Crescent moon */}
+          <path d="M52 8 A6.5 6.5 0 1 0 56 18 A5 5 0 1 1 52 8 Z" fill="#c99b3c" />
+          {/* Cloud wisps */}
+          <ellipse cx="20" cy="36" rx="10" ry="2.4" fill="#7892c2" opacity="0.22" />
+          <ellipse cx="45" cy="35" rx="9" ry="2.2" fill="#7892c2" opacity="0.22" />
+        </svg>
+      );
+    case 'sakuraDrift':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-rose-200/80 bg-[#fcf6f6] shrink-0">
+          <path d="M2 8 Q15 11 28 13" fill="none" stroke="#6e524a" strokeWidth="1.2" strokeLinecap="round" />
+          <path d="M12 10 Q14 18 19 23" fill="none" stroke="#6e524a" strokeWidth="0.9" strokeLinecap="round" />
+          <circle cx="11" cy="10" r="4" fill="#f5b8c6" />
+          <circle cx="11" cy="10" r="1.1" fill="#e0a944" />
+          <circle cx="22" cy="11" r="3.4" fill="#f7c5d0" />
+          <circle cx="22" cy="11" r="0.9" fill="#e0a944" />
+          <circle cx="18" cy="21" r="2.8" fill="#f5b8c6" />
+          {/* Drifting petals */}
+          <ellipse cx="48" cy="11" rx="2.4" ry="1.3" transform="rotate(30 48 11)" fill="#f2b2c0" opacity="0.75" />
+          <ellipse cx="53" cy="31" rx="2.6" ry="1.4" transform="rotate(-25 53 31)" fill="#f2b2c0" opacity="0.8" />
+          <ellipse cx="43" cy="34" rx="2.1" ry="1.1" transform="rotate(40 43 34)" fill="#f2b2c0" opacity="0.65" />
+        </svg>
+      );
+    case 'galleryMatte':
+      return (
+        <svg viewBox="0 0 64 42" className="w-full h-11 rounded-lg border border-stone-300/90 bg-[#efe8dc] shrink-0">
+          <rect x="9" y="7" width="46" height="28" fill="#fbf7ef" stroke="#9d8360" strokeWidth="1.1" />
+          <rect x="11.5" y="9.5" width="41" height="23" fill="none" stroke="#c2af94" strokeWidth="0.7" />
+          <polygon points="32,37 33.6,38.6 32,40.2 30.4,38.6" fill="#9d8360" />
+        </svg>
+      );
+  }
+}
+
 export const CardDrawer: React.FC<CardDrawerProps> = ({
   card,
   paper,
@@ -155,7 +318,27 @@ export const CardDrawer: React.FC<CardDrawerProps> = ({
   onChangePaper,
   onOpenPaperDrawer,
 }) => {
+  const [styleFilter, setStyleFilter] = useState<'all' | 'festive' | 'washi' | 'motif'>('all');
   const showGoldSlider = paperHasGoldFlakes(paper.material);
+  const currentStyle: CardStyle = card.style ?? 'classic';
+  const currentStyleMeta = CARD_STYLES.find((s) => s.id === currentStyle);
+
+  const visibleStyles =
+    styleFilter === 'all'
+      ? CARD_STYLES
+      : CARD_STYLES.filter((s) => s.category === styleFilter || s.id === 'classic');
+
+  const handleSelectStyle = (nextStyle: CardStyle) => {
+    const isArtistic = nextStyle !== 'classic';
+    onChangeCard({
+      ...card,
+      style: nextStyle,
+      // Artistic cards don't force postcard form fields; keep user's lined/vertical/blank choice
+      kind: isArtistic && card.kind === 'postcard' ? 'greeting' : card.kind,
+      backLayout:
+        isArtistic && card.backLayout === 'postcard' ? 'blank' : card.backLayout,
+    });
+  };
 
   const selectQuickPaper = (material: PaperMaterial) => {
     const meta = PAPER_MATERIALS.find((m) => m.id === material);
@@ -254,6 +437,109 @@ export const CardDrawer: React.FC<CardDrawerProps> = ({
             <Heart className="w-3.5 h-3.5" /> 祝福賀卡
           </button>
         </div>
+      </div>
+
+      {/* Card Style & Artistic Backgrounds */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" /> 卡片樣式與美術背景
+          </span>
+          <span className="text-[10px] text-stone-400">無欄位自由揮毫</span>
+        </div>
+
+        {/* Category Filter Tabs */}
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              { id: 'all', label: '全部' },
+              { id: 'festive', label: '節慶賀卡' },
+              { id: 'washi', label: '紙膠帶' },
+              { id: 'motif', label: '簡單圖樣' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStyleFilter(tab.id)}
+              className={`py-1 px-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                styleFilter === tab.id
+                  ? 'bg-stone-800 text-amber-50 border-stone-800'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Style Visual Grid */}
+        <div className="grid grid-cols-2 gap-2">
+          {visibleStyles.map((st) => {
+            const active = currentStyle === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => handleSelectStyle(st.id)}
+                title={st.description}
+                className={`flex flex-col gap-1.5 p-2 rounded-xl border text-left transition ${
+                  active
+                    ? 'bg-emerald-50/90 border-emerald-700 ring-2 ring-emerald-400/35 shadow-xs'
+                    : 'bg-white border-stone-200 hover:border-emerald-300'
+                }`}
+              >
+                <StylePreviewThumb style={st.id} />
+                <div className="px-0.5">
+                  <div
+                    className={`text-[11px] font-bold leading-tight truncate ${
+                      active ? 'text-emerald-900' : 'text-stone-800'
+                    }`}
+                  >
+                    {st.label}
+                  </div>
+                  <div className="text-[10px] text-stone-500 leading-snug line-clamp-1 mt-0.5">
+                    {st.description}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Coordinated back-side toggle & one-click matching greeting text */}
+        {currentStyle !== 'classic' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/70 border border-amber-200/80 px-2.5 py-2">
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={card.styleOnBack !== false}
+                onChange={(e) =>
+                  onChangeCard({ ...card, styleOnBack: e.target.checked })
+                }
+                className="accent-emerald-700"
+              />
+              背面也套用呼應裝飾
+            </label>
+            {currentStyleMeta?.suggestedFront &&
+              card.frontText !== currentStyleMeta.suggestedFront && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCard({
+                      ...card,
+                      frontText: currentStyleMeta.suggestedFront!,
+                      backText: currentStyleMeta.suggestedBack ?? card.backText,
+                      showTrace: true,
+                    })
+                  }
+                  className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 hover:border-emerald-600 text-[10px] font-semibold text-amber-900 transition"
+                >
+                  套用「{currentStyleMeta.suggestedFront}」底字
+                </button>
+              )}
+          </div>
+        )}
       </div>
 
       {/* Card Shape Picker */}
