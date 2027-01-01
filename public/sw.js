@@ -1,5 +1,5 @@
-const CACHE_NAME = 'trace-ink-v4';
-const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'trace-ink-v5';
+const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './icon-192.png', './icon-512.png', './nawa-hub.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

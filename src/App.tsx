@@ -112,6 +112,24 @@ import {
 
 type ActivePanel = 'brush' | 'paper' | 'text' | 'couplet' | 'card' | 'settings' | null;
 
+interface NawaHubApi {
+  open: (anchorEl?: Element | null) => void;
+  close: () => void;
+  toggle: (anchorEl?: Element | null) => void;
+  setTheme: (theme: 'auto' | 'light' | 'dark') => void;
+  mountTrigger: (
+    target: Element | string,
+    options?: {
+      compact?: boolean;
+      label?: string;
+      ariaLabel?: string;
+      variant?: 'pill' | 'ghost';
+      unstyled?: boolean;
+      className?: string;
+    }
+  ) => Element | null;
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -278,6 +296,26 @@ export function App() {
   const [zenFullscreen, setZenFullscreen] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 900, height: 650 });
+  const nawaHubSlotRef = useRef<HTMLDivElement | null>(null);
+
+  // Mount shared NawaHub trigger into the top header (never covers the canvas)
+  useEffect(() => {
+    const hub = (window as unknown as { NawaHub?: NawaHubApi }).NawaHub;
+    if (zenFullscreen) {
+      hub?.close?.();
+      return;
+    }
+    const slot = nawaHubSlotRef.current;
+    if (!slot || !hub) return;
+    slot.innerHTML = '';
+    hub.mountTrigger(slot, {
+      compact: true,
+      ariaLabel: '開啟 Nawa 工作室、問題回報與 Buy Me a Coffee 選單',
+    });
+    return () => {
+      slot.innerHTML = '';
+    };
+  }, [zenFullscreen]);
 
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -1546,14 +1584,14 @@ export function App() {
     >
       {/* Compact Top Header (hidden in zen fullscreen) */}
       {!zenFullscreen && (
-        <header className="safe-top z-20 flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
-          <div className="flex items-center gap-2 min-w-0">
+        <header className="safe-top z-20 flex items-center justify-between gap-1.5 px-2 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <img
               src="./favicon.svg"
               alt="墨跡臨摹"
               className="w-7 h-7 rounded-lg shadow-sm shrink-0"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 hidden sm:block">
               <h1 className="text-sm font-semibold tracking-wide leading-tight truncate">
                 墨跡臨摹
               </h1>
@@ -1578,7 +1616,7 @@ export function App() {
             </div>
 
             {/* Mode Switcher: 臨摹練字 / 寫春聯 / 卡片明信片 */}
-            <div className="ml-1 sm:ml-2 flex items-center bg-stone-800 p-0.5 rounded-xl border border-stone-700/80 shrink-0">
+            <div className="ml-0.5 sm:ml-2 flex items-center bg-stone-800 p-0.5 rounded-xl border border-stone-700/80 shrink-0">
               <button
                 type="button"
                 onClick={() => handleSwitchWorkspaceMode('practice')}
@@ -1599,7 +1637,7 @@ export function App() {
                     : 'text-stone-300 hover:text-amber-200'
                 }`}
               >
-                <Sparkles className="w-3 h-3" />
+                <Sparkles className="w-3 h-3 hidden sm:inline" />
                 春聯
               </button>
               <button
@@ -1611,19 +1649,19 @@ export function App() {
                     : 'text-stone-300 hover:text-emerald-200'
                 }`}
               >
-                <Mail className="w-3 h-3" />
+                <Mail className="w-3 h-3 hidden sm:inline" />
                 卡片
               </button>
             </div>
           </div>
 
           {/* Center/Right Quick Actions */}
-          <div className="flex items-center gap-1 sm:gap-1.5">
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={handleUndo}
               disabled={currentUndoStack.length === 0}
-              className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
+              className="p-1.5 sm:p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
               title="復原 (Ctrl+Z)"
             >
               <Undo2 className="w-4 h-4" />
@@ -1632,7 +1670,7 @@ export function App() {
               type="button"
               onClick={handleRedo}
               disabled={currentRedoStack.length === 0}
-              className="p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
+              className="p-1.5 sm:p-2 rounded-xl hover:bg-white/10 disabled:opacity-30 transition"
               title="重做 (Ctrl+Y)"
             >
               <Redo2 className="w-4 h-4" />
@@ -1640,7 +1678,7 @@ export function App() {
             <button
               type="button"
               onClick={handleToggleFullscreen}
-              className="p-2 rounded-xl hover:bg-white/10 text-stone-200 transition"
+              className="p-1.5 sm:p-2 rounded-xl hover:bg-white/10 text-stone-200 transition"
               title={isFullscreen ? '退出全螢幕' : '全螢幕'}
             >
               {isFullscreen ? (
@@ -1650,12 +1688,12 @@ export function App() {
               )}
             </button>
 
-            <div className="w-px h-5 bg-stone-700 mx-0.5" />
+            <div className="hidden sm:block w-px h-5 bg-stone-700 mx-0.5" />
 
             <button
               type="button"
               onClick={() => setModalState({ open: true, tab: 'gallery' })}
-              className="p-2 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-white/10 text-stone-200 transition flex items-center gap-1.5 text-xs"
+              className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-white/10 text-stone-200 transition flex items-center gap-1.5 text-xs"
               title="作品集"
             >
               <ImageIcon className="w-4 h-4" />
@@ -1670,7 +1708,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setModalState({ open: true, tab: 'share' })}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm ${
+              className={`px-2 sm:px-3 py-1.5 rounded-xl text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm ${
                 isCoupletMode
                   ? 'bg-red-700 hover:bg-red-600'
                   : isCardMode
@@ -1679,7 +1717,7 @@ export function App() {
               }`}
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline sm:inline">
+              <span className="hidden sm:inline">
                 {isCoupletMode
                   ? '分享春聯'
                   : isCardMode
@@ -1689,6 +1727,12 @@ export function App() {
                     : '儲存'}
               </span>
             </button>
+
+            <div
+              ref={nawaHubSlotRef}
+              id="nawa-hub-slot"
+              className="inline-flex items-center shrink-0 ml-0.5"
+            />
           </div>
         </header>
       )}

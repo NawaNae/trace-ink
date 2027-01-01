@@ -1,16 +1,21 @@
 import React from 'react';
 import {
+  Coffee,
   Contrast,
   Download,
   Eraser,
   Hand,
+  Home,
+  MessageCircle,
   Monitor,
   Moon,
   MousePointerClick,
   PenTool,
   RotateCcw,
   Smartphone,
+  Star,
   Sun,
+  Bug,
 } from 'lucide-react';
 import type {
   AppPreferences,
@@ -370,6 +375,79 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               立即安裝 App
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Section 5: Feedback, Community & Coffee Support */}
+      <div>
+        <div className={sectionHeaderCls}>關於與回饋支持</div>
+        <div className={`rounded-2xl border overflow-hidden p-3.5 space-y-2.5 ${cardCls}`}>
+          <div className={`text-[11px] leading-relaxed ${subCls}`}>
+            墨跡臨摹是 Nawa 靠著 AI 進步、下班透過 Vibe Coding 做的免費小作品。遇到問題可以直接進 Discord 找我協助，也歡迎免費去 GitHub 按星，或請作者喝杯咖啡（順便補貼 AI Token 費用）。
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <a
+              href="https://nawanae.github.io/coffee.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition"
+            >
+              <Coffee className="w-3.5 h-3.5" />
+              Buy Me a Coffee
+            </a>
+            <a
+              href="https://github.com/NawaNae/trace-ink/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition ${
+                isDarkUi
+                  ? 'bg-stone-900/80 border-stone-700 text-stone-200 hover:bg-stone-700'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <Bug className="w-3.5 h-3.5" />
+              回報 Issue
+            </a>
+            <a
+              href="https://github.com/NawaNae/trace-ink"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition ${
+                isDarkUi
+                  ? 'bg-stone-900/80 border-stone-700 text-stone-200 hover:bg-stone-700'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <Star className="w-3.5 h-3.5" />
+              GitHub 按星
+            </a>
+            <a
+              href="https://discord.gg/jpDpu6gUme"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition ${
+                isDarkUi
+                  ? 'bg-stone-900/80 border-stone-700 text-stone-200 hover:bg-stone-700'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              Discord 求助／交流
+            </a>
+            <a
+              href="https://nawanae.github.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition ${
+                isDarkUi
+                  ? 'bg-stone-900/80 border-stone-700 text-stone-200 hover:bg-stone-700'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5" />
+              Nawa 主頁
+            </a>
+          </div>
         </div>
       </div>
     </div>
