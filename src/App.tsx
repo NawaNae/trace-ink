@@ -1589,6 +1589,43 @@ export function App() {
     ? 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
     : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100';
 
+  const uiMarginTop = Math.max(0, prefs.uiMarginTop ?? 0);
+  const uiMarginBottom = Math.max(0, prefs.uiMarginBottom ?? 0);
+  const uiMarginLeft = Math.max(0, prefs.uiMarginLeft ?? 0);
+  const uiMarginRight = Math.max(0, prefs.uiMarginRight ?? 0);
+
+  const headerSafeStyle: React.CSSProperties | undefined =
+    uiMarginTop > 0 || uiMarginLeft > 0 || uiMarginRight > 0
+      ? {
+          ...(uiMarginTop > 0
+            ? { paddingTop: `calc(max(0.5rem, env(safe-area-inset-top)) + ${uiMarginTop}px)` }
+            : {}),
+          ...(uiMarginLeft > 0 ? { paddingLeft: `${uiMarginLeft + 10}px` } : {}),
+          ...(uiMarginRight > 0 ? { paddingRight: `${uiMarginRight + 10}px` } : {}),
+        }
+      : undefined;
+
+  const quickBarSafeStyle: React.CSSProperties | undefined =
+    uiMarginLeft > 0 || uiMarginRight > 0
+      ? {
+          ...(uiMarginLeft > 0 ? { paddingLeft: `${uiMarginLeft + 10}px` } : {}),
+          ...(uiMarginRight > 0 ? { paddingRight: `${uiMarginRight + 10}px` } : {}),
+        }
+      : undefined;
+
+  const footerSafeStyle: React.CSSProperties | undefined =
+    uiMarginBottom > 0 || uiMarginLeft > 0 || uiMarginRight > 0
+      ? {
+          ...(uiMarginBottom > 0
+            ? {
+                paddingBottom: `calc(max(0.5rem, env(safe-area-inset-bottom)) + ${uiMarginBottom}px)`,
+              }
+            : {}),
+          ...(uiMarginLeft > 0 ? { paddingLeft: `${uiMarginLeft + 10}px` } : {}),
+          ...(uiMarginRight > 0 ? { paddingRight: `${uiMarginRight + 10}px` } : {}),
+        }
+      : undefined;
+
   return (
     <div
       className={`h-dvh w-screen flex flex-col overflow-hidden ${
@@ -1597,7 +1634,10 @@ export function App() {
     >
       {/* Compact Top Header (hidden in zen fullscreen) */}
       {!zenFullscreen && (
-        <header className="safe-top z-20 flex items-center justify-between gap-1.5 px-2 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md">
+        <header
+          style={headerSafeStyle}
+          className="safe-top z-20 flex items-center justify-between gap-1.5 px-2 sm:px-4 py-2 bg-stone-900/95 text-stone-100 border-b border-stone-800 shrink-0 backdrop-blur-md"
+        >
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <img
               src="./favicon.svg"
@@ -1755,6 +1795,7 @@ export function App() {
       {/* Prominent Quick Workspace Bar: Pan/Zoom Lock, Zoom, Font/Grid Size, Pagination */}
       {!zenFullscreen && (
         <div
+          style={quickBarSafeStyle}
           className={`z-10 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 border-b text-xs shrink-0 overflow-x-auto ${
             effectiveDarkUi
               ? 'bg-stone-900/90 border-stone-800 text-stone-200'
@@ -2196,6 +2237,7 @@ export function App() {
                       onClick={() =>
                         setPaper((p) => ({
                           ...p,
+                          autoWrapInMargins: false,
                           scrollLineCells: Math.max(3, (p.scrollLineCells ?? 5) - 1),
                         }))
                       }
@@ -2203,14 +2245,27 @@ export function App() {
                     >
                       <Minus className="w-3 h-3" />
                     </button>
-                    <span className="px-1.5 text-[11px] font-mono">
-                      {paper.scrollLineCells ?? 5}字/行
-                    </span>
                     <button
                       type="button"
                       onClick={() =>
                         setPaper((p) => ({
                           ...p,
+                          autoWrapInMargins: !(p.autoWrapInMargins !== false),
+                        }))
+                      }
+                      className="px-1.5 text-[11px] font-mono hover:bg-amber-500/15 transition"
+                      title="點擊切換頁邊內自動換行 / 固定每行字數"
+                    >
+                      {paper.autoWrapInMargins !== false
+                        ? '自動換行'
+                        : `${paper.scrollLineCells ?? 5}字/行`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPaper((p) => ({
+                          ...p,
+                          autoWrapInMargins: false,
                           scrollLineCells: Math.min(16, (p.scrollLineCells ?? 5) + 1),
                         }))
                       }
@@ -2292,6 +2347,11 @@ export function App() {
           <button
             type="button"
             onClick={() => setZenFullscreen(false)}
+            style={
+              uiMarginTop > 0 || uiMarginRight > 0
+                ? { top: `${12 + uiMarginTop}px`, right: `${12 + uiMarginRight}px` }
+                : undefined
+            }
             className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-full bg-stone-900/80 text-stone-100 hover:bg-stone-900 text-xs font-semibold flex items-center gap-1.5 shadow-lg backdrop-blur-md border border-white/15"
             title="退出全螢幕"
           >
@@ -2455,7 +2515,16 @@ export function App() {
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 safe-bottom">
+              <div
+                style={
+                  uiMarginBottom > 0
+                    ? {
+                        paddingBottom: `calc(max(1rem, env(safe-area-inset-bottom)) + ${uiMarginBottom}px)`,
+                      }
+                    : undefined
+                }
+                className="flex-1 overflow-y-auto p-4 safe-bottom"
+              >
                 {activePanel === 'brush' && (
                   <BrushDrawer
                     brush={brush}
@@ -2561,6 +2630,7 @@ export function App() {
 
       {/* Mobile-Friendly Bottom Control Dock */}
       <footer
+        style={footerSafeStyle}
         className={`safe-bottom relative z-30 backdrop-blur-md border-t px-2.5 sm:px-3 py-2 shrink-0 ${dockBg}`}
       >
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
@@ -2826,7 +2896,10 @@ export function App() {
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md border border-white/10">
+        <div
+          style={uiMarginBottom > 0 ? { bottom: `${80 + uiMarginBottom}px` } : undefined}
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-60 px-4 py-2 rounded-full bg-stone-900/90 text-amber-50 text-xs font-medium shadow-lg backdrop-blur-md border border-white/10"
+        >
           {toast}
         </div>
       )}

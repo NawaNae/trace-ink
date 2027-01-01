@@ -4,12 +4,44 @@ export interface FontOption {
   id: string;
   name: string;
   cssFamily: string;
-  category: 'kai' | 'calligraphy' | 'handwriting' | 'japanese' | 'standard' | 'local';
+  category: 'kai' | 'calligraphy' | 'antique' | 'handwriting' | 'japanese' | 'standard' | 'local';
   license: string;
   sample: string;
 }
 
 export const OPEN_SOURCE_FONTS: FontOption[] = [
+  {
+    id: 'qiji-antique',
+    name: '齊伋古刻字 (明代木刻古韻)',
+    cssFamily: '"Qiji Antique"',
+    category: 'antique',
+    license: 'OFL 開源',
+    sample: '墨跡印信，古韻猶存',
+  },
+  {
+    id: 'yuji-boku',
+    name: 'Yuji Boku (古拙毛筆印風)',
+    cssFamily: '"Yuji Boku"',
+    category: 'antique',
+    license: 'OFL 開源',
+    sample: '金石篆刻，筆意蒼勁',
+  },
+  {
+    id: 'zcool-xiaowei',
+    name: '站酷小薇 (古風雕版)',
+    cssFamily: '"ZCOOL XiaoWei"',
+    category: 'antique',
+    license: 'OFL 開源',
+    sample: '歲月靜好，墨香常留',
+  },
+  {
+    id: 'kaisei-decol',
+    name: 'Kaisei Decol (古典墨滴明體)',
+    cssFamily: '"Kaisei Decol"',
+    category: 'antique',
+    license: 'OFL 開源',
+    sample: '落款題跋，雅緻古風',
+  },
   {
     id: 'lxgw-wenkai',
     name: '霞鶩文楷 (手寫楷體)',

@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* SIL OFL-1.1 Ming-dynasty woodblock antique font (lazy-loaded on demand) */
+@font-face {
+  font-family: "Qiji Antique";
+  src: url("https://cdn.jsdelivr.net/npm/@raycosine/qiji-font@0.0.4/qiji.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   html,
   body,

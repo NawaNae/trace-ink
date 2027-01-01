@@ -1963,6 +1963,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 height: Math.max(1, size.height),
               }
             }
+            autoWrapInMargins={paper.autoWrapInMargins !== false}
             zoom={viewport.zoom}
             scrollX={effScrollX}
             scrollY={effScrollY}

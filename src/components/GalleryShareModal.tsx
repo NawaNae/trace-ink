@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkCheck,
   Crop,
   Download,
   Image as ImageIcon,
   Maximize2,
+  Move,
+  RotateCcw,
   RotateCw,
   Share2,
   Sparkles,
@@ -62,6 +64,13 @@ const SEAL_STYLES: { id: SealStyle; label: string }[] = [
   { id: 'circle', label: '圓形朱印' },
 ];
 
+const SEAL_QUICK_FONTS: { id: string; label: string }[] = [
+  { id: 'qiji-antique', label: '齊伋古刻字' },
+  { id: 'yuji-boku', label: '古拙毛筆印' },
+  { id: 'zcool-xiaowei', label: '雕版古風' },
+  { id: 'noto-serif-tc', label: '思源宋體' },
+];
+
 const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundColor: '#f5f5f4',
   backgroundImage:
@@ -98,6 +107,9 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     sealPosition: 'bottom-left',
     sealScale: 1.0,
     sealStyle: 'solid',
+    sealOffsetX: 0,
+    sealOffsetY: 0,
+    sealAntique: true,
     transparentBackground: true,
     cropMode: 'paper',
     smartCrop: true,
@@ -109,6 +121,19 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewDims, setPreviewDims] = useState<{ w: number; h: number } | null>(null);
   const [fontRevision, setFontRevision] = useState(0);
+  const [sealFontLoading, setSealFontLoading] = useState(false);
+  const [isDraggingSeal, setIsDraggingSeal] = useState(false);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
+  const sealDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    imgW: number;
+    imgH: number;
+    lastUpdate: number;
+  } | null>(null);
   const [flipPreviewMode, setFlipPreviewMode] = useState(false);
   const [isFlipped, setIsFlipped] = useState(false);
   const [flipSides, setFlipSides] = useState<{ front: string | null; back: string | null }>({
@@ -137,6 +162,9 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
         sealPosition: prev.sealPosition ?? 'bottom-left',
         sealScale: prev.sealScale ?? 1.0,
         sealStyle: prev.sealStyle ?? 'solid',
+        sealOffsetX: prev.sealOffsetX ?? 0,
+        sealOffsetY: prev.sealOffsetY ?? 0,
+        sealAntique: prev.sealAntique ?? true,
         transparentBackground: prev.transparentBackground ?? true,
         cropMode: prev.cropMode ?? 'paper',
         smartCrop: prev.smartCrop ?? true,
@@ -154,14 +182,28 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     const opt = getFontOptionById(options.sealFontId);
     if (!opt) return;
     let cancelled = false;
+    const loadingTimer = window.setTimeout(() => {
+      if (!cancelled) setSealFontLoading(true);
+    }, 180);
     document.fonts
       .load(`700 40px ${opt.cssFamily}`, options.sealText || '墨跡')
       .then(() => {
-        if (!cancelled) setFontRevision((v) => v + 1);
+        if (!cancelled) {
+          window.clearTimeout(loadingTimer);
+          setSealFontLoading(false);
+          setFontRevision((v) => v + 1);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          window.clearTimeout(loadingTimer);
+          setSealFontLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
+      window.clearTimeout(loadingTimer);
+      setSealFontLoading(false);
     };
   }, [open, options.includeSeal, options.sealFontId, options.sealText]);
 
@@ -213,6 +255,81 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     downloadDataUrl(previewUrl, safeName);
     onToast('已下載 PNG 作品');
   };
+
+  const clampSealOffset = (v: number) =>
+    Math.round(Math.max(-0.45, Math.min(0.45, v)) * 100) / 100;
+
+  const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!options.includeSeal || flipPreviewMode) return;
+    const img = previewImgRef.current;
+    if (!img) return;
+    const rect = img.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer IDs
+    }
+    sealDragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startOffsetX: options.sealOffsetX ?? 0,
+      startOffsetY: options.sealOffsetY ?? 0,
+      imgW: rect.width,
+      imgH: rect.height,
+      lastUpdate: performance.now(),
+    };
+    setIsDraggingSeal(true);
+  };
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sealDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - drag.lastUpdate < 45) return;
+    drag.lastUpdate = now;
+    const nextX = clampSealOffset(
+      drag.startOffsetX + (e.clientX - drag.startClientX) / drag.imgW
+    );
+    const nextY = clampSealOffset(
+      drag.startOffsetY + (e.clientY - drag.startClientY) / drag.imgH
+    );
+    setOptions((prev) =>
+      prev.sealOffsetX === nextX && prev.sealOffsetY === nextY
+        ? prev
+        : { ...prev, sealOffsetX: nextX, sealOffsetY: nextY }
+    );
+  };
+
+  const handlePreviewPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sealDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const nextX = clampSealOffset(
+      drag.startOffsetX + (e.clientX - drag.startClientX) / drag.imgW
+    );
+    const nextY = clampSealOffset(
+      drag.startOffsetY + (e.clientY - drag.startClientY) / drag.imgH
+    );
+    setOptions((prev) => ({ ...prev, sealOffsetX: nextX, sealOffsetY: nextY }));
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    sealDragRef.current = null;
+    setIsDraggingSeal(false);
+  };
+
+  const antiqueFonts = OPEN_SOURCE_FONTS.filter((f) => f.category === 'antique');
+  const regularFonts = OPEN_SOURCE_FONTS.filter((f) => f.category !== 'antique');
+  const hasSealOffset =
+    Math.abs(options.sealOffsetX ?? 0) > 0.001 ||
+    Math.abs(options.sealOffsetY ?? 0) > 0.001;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4 text-stone-800">
@@ -355,10 +472,29 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                       </span>
                     </button>
                   ) : previewUrl ? (
-                    <>
+                    <div
+                      onPointerDown={handlePreviewPointerDown}
+                      onPointerMove={handlePreviewPointerMove}
+                      onPointerUp={handlePreviewPointerEnd}
+                      onPointerCancel={handlePreviewPointerEnd}
+                      className={`relative flex items-center justify-center w-full h-full select-none ${
+                        options.includeSeal
+                          ? isDraggingSeal
+                            ? 'cursor-grabbing touch-none'
+                            : 'cursor-grab touch-none'
+                          : ''
+                      }`}
+                      title={
+                        options.includeSeal
+                          ? '按住預覽圖拖曳即可自由調整落款印章位置'
+                          : undefined
+                      }
+                    >
                       <img
+                        ref={previewImgRef}
                         src={previewUrl}
                         alt="作品預覽"
+                        draggable={false}
                         onLoad={(e) => {
                           const img = e.currentTarget;
                           if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -368,14 +504,22 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                             });
                           }
                         }}
-                        className="max-h-[38dvh] w-auto object-contain"
+                        className="max-h-[38dvh] w-auto object-contain pointer-events-none"
                       />
+                      {options.includeSeal && (
+                        <span className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded-full bg-red-900/80 text-amber-50 text-[10px] font-medium backdrop-blur-xs flex items-center gap-1 shadow-xs">
+                          <Move className="w-3 h-3" />
+                          {isDraggingSeal
+                            ? `印章偏移 X:${Math.round((options.sealOffsetX ?? 0) * 100)}% Y:${Math.round((options.sealOffsetY ?? 0) * 100)}%`
+                            : '拖曳預覽圖可移動印章'}
+                        </span>
+                      )}
                       {previewDims && (
                         <span className="pointer-events-none absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-stone-900/75 text-amber-100 text-[10px] font-mono backdrop-blur-xs">
                           {previewDims.w} × {previewDims.h} px
                         </span>
                       )}
-                    </>
+                    </div>
                   ) : (
                     <div className="py-16 text-xs text-stone-400">
                       產生預覽中...
@@ -576,8 +720,13 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-red-950 mb-1">
-                        落款字形
+                      <label className="flex items-center justify-between text-[11px] font-semibold text-red-950 mb-1">
+                        <span>落款字形（OFL 開源古字）</span>
+                        {sealFontLoading && (
+                          <span className="text-[10px] text-amber-700 font-normal">
+                            古字載入中…
+                          </span>
+                        )}
                       </label>
                       <select
                         value={options.sealFontId ?? 'noto-serif-tc'}
@@ -586,18 +735,64 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                         }
                         className="w-full rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-red-600/25"
                       >
-                        {OPEN_SOURCE_FONTS.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                        {customFonts.map((cf) => (
-                          <option key={cf.id} value={cf.id}>
-                            {cf.name}
-                          </option>
-                        ))}
+                        <optgroup label="古字 / 印章推薦（SIL OFL 開源）">
+                          {antiqueFonts.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="一般書法與楷宋字形">
+                          {regularFonts.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {customFonts.length > 0 && (
+                          <optgroup label="本機匯入字體">
+                            {customFonts.map((cf) => (
+                              <option key={cf.id} value={cf.id}>
+                                {cf.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
                     </div>
+                  </div>
+
+                  {/* Quick 1-tap antique seal font pills + carved texture toggle */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {SEAL_QUICK_FONTS.map((qf) => (
+                        <button
+                          key={qf.id}
+                          type="button"
+                          onClick={() =>
+                            setOptions({ ...options, sealFontId: qf.id })
+                          }
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition ${
+                            (options.sealFontId ?? 'noto-serif-tc') === qf.id
+                              ? 'bg-red-700 text-white border-red-700'
+                              : 'bg-white text-red-900 border-red-200 hover:border-red-400'
+                          }`}
+                        >
+                          {qf.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-red-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={options.sealAntique !== false}
+                        onChange={(e) =>
+                          setOptions({ ...options, sealAntique: e.target.checked })
+                        }
+                        className="accent-red-700"
+                      />
+                      仿古篆刻質感
+                    </label>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -627,7 +822,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
 
                     <div>
                       <span className="block text-[11px] font-semibold text-red-950 mb-1">
-                        落款位置
+                        落款基準角
                       </span>
                       <div className="grid grid-cols-4 gap-1 bg-white p-0.5 rounded-xl border border-red-200/80">
                         {SEAL_POSITIONS.map((pos) => (
@@ -635,7 +830,12 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                             key={pos.id}
                             type="button"
                             onClick={() =>
-                              setOptions({ ...options, sealPosition: pos.id })
+                              setOptions({
+                                ...options,
+                                sealPosition: pos.id,
+                                sealOffsetX: 0,
+                                sealOffsetY: 0,
+                              })
                             }
                             className={`py-1 px-1 rounded-lg text-[11px] font-semibold transition ${
                               (options.sealPosition ?? 'bottom-left') === pos.id
@@ -650,27 +850,99 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-[11px] font-semibold text-red-950 shrink-0">
-                      印章大小
-                    </span>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={1.6}
-                      step={0.05}
-                      value={options.sealScale ?? 1.0}
-                      onChange={(e) =>
-                        setOptions({
-                          ...options,
-                          sealScale: Number(e.target.value),
-                        })
-                      }
-                      className="flex-1 accent-red-700"
-                    />
-                    <span className="text-[11px] font-mono text-red-900 w-10 text-right">
-                      {Math.round((options.sealScale ?? 1.0) * 100)}%
-                    </span>
+                  {/* Seal Scale & Fine Offset (or Drag Directly on Preview) */}
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-center gap-3">
+                      <span className="text-[11px] font-semibold text-red-950 shrink-0 w-14">
+                        印章大小
+                      </span>
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={1.6}
+                        step={0.05}
+                        value={options.sealScale ?? 1.0}
+                        onChange={(e) =>
+                          setOptions({
+                            ...options,
+                            sealScale: Number(e.target.value),
+                          })
+                        }
+                        className="flex-1 accent-red-700"
+                      />
+                      <span className="text-[11px] font-mono text-red-900 w-10 text-right">
+                        {Math.round((options.sealScale ?? 1.0) * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-red-950 shrink-0 w-14">
+                          水平偏移
+                        </span>
+                        <input
+                          type="range"
+                          min={-0.45}
+                          max={0.45}
+                          step={0.01}
+                          value={options.sealOffsetX ?? 0}
+                          onChange={(e) =>
+                            setOptions({
+                              ...options,
+                              sealOffsetX: Number(e.target.value),
+                            })
+                          }
+                          className="flex-1 accent-red-700"
+                        />
+                        <span className="text-[10px] font-mono text-red-900 w-9 text-right">
+                          {Math.round((options.sealOffsetX ?? 0) * 100)}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-red-950 shrink-0 w-14">
+                          垂直偏移
+                        </span>
+                        <input
+                          type="range"
+                          min={-0.45}
+                          max={0.45}
+                          step={0.01}
+                          value={options.sealOffsetY ?? 0}
+                          onChange={(e) =>
+                            setOptions({
+                              ...options,
+                              sealOffsetY: Number(e.target.value),
+                            })
+                          }
+                          className="flex-1 accent-red-700"
+                        />
+                        <span className="text-[10px] font-mono text-red-900 w-9 text-right">
+                          {Math.round((options.sealOffsetY ?? 0) * 100)}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-red-900/75">
+                      <span>
+                        提示：可直接拖曳上方預覽圖微調印章；亦可於「字帖→字體」匯入本機小篆 .ttf
+                      </span>
+                      {hasSealOffset && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOptions({
+                              ...options,
+                              sealOffsetX: 0,
+                              sealOffsetY: 0,
+                            })
+                          }
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-red-200 text-red-800 font-semibold hover:bg-red-100/60 transition"
+                        >
+                          <RotateCcw className="w-3 h-3" /> 重置偏移
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

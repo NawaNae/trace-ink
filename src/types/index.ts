@@ -107,6 +107,13 @@ export interface PaperSettings {
   customBgImageOpacity?: number;
   /** Scale multiplier for gold dust/flakes on flecked papers (0.5 - 1.6, default 1.0) */
   goldFlakeScale?: number;
+  /** Extra writable page margins in CSS px (useful on tablets to avoid awkward edges) */
+  pageMarginTop?: number;
+  pageMarginBottom?: number;
+  pageMarginLeft?: number;
+  pageMarginRight?: number;
+  /** Auto-wrap trace text & grid rows/columns within page margins based on font/grid size (default: true) */
+  autoWrapInMargins?: boolean;
 }
 
 export type WorkspaceMode = 'practice' | 'couplet' | 'card';
@@ -304,6 +311,11 @@ export interface AppPreferences {
   lastDarkPaper: PaperMaterial;
   lightPaperBrushColor: string;
   darkPaperBrushColor: string;
+  /** Extra safe edge margins (CSS px) for UI bars/buttons to avoid tablet OS gesture misfires */
+  uiMarginTop?: number;
+  uiMarginBottom?: number;
+  uiMarginLeft?: number;
+  uiMarginRight?: number;
 }
 
 export interface StrokePoint {
@@ -359,6 +371,12 @@ export interface ExportOptions {
   sealScale?: number;
   /** Seal visual style: solid (白文紅底), outline (朱文紅框), circle (圓印) */
   sealStyle?: SealStyle;
+  /** Normalized horizontal offset (-0.5..0.5 of exported canvas width) for fine-tuning or dragging the seal */
+  sealOffsetX?: number;
+  /** Normalized vertical offset (-0.5..0.5 of exported canvas height) for fine-tuning or dragging the seal */
+  sealOffsetY?: number;
+  /** Apply authentic carved-stone seal texture and elongated antique proportions (default: true) */
+  sealAntique?: boolean;
   /** Export with transparent background (default: true) */
   transparentBackground?: boolean;
   /** Export framing: 'paper' (paper/sheet bounds only) vs 'full' (entire viewport) */

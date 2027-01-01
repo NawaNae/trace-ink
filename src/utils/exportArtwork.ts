@@ -167,6 +167,18 @@ function computeStrokesBounds(
   return { minX, minY, maxX, maxY };
 }
 
+function hashSealSeed(text: string): () => number {
+  let s = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    s ^= text.charCodeAt(i);
+    s = Math.imul(s, 16777619) >>> 0;
+  }
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
 function drawRedSeal(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -184,96 +196,157 @@ function drawRedSeal(
 
   const position = options.sealPosition ?? 'bottom-left';
   const style = options.sealStyle ?? 'solid';
+  const antique = options.sealAntique !== false;
   const fontOpt = options.sealFontId ? getFontOptionById(options.sealFontId) : undefined;
   const fontFamily = fontOpt
     ? `${fontOpt.cssFamily}, "Noto Serif TC", serif`
     : '"Noto Serif TC", serif';
 
-  let x: number;
-  let y: number;
+  let baseX: number;
+  let baseY: number;
   if (rotatedDiamond) {
-    // Keep the seal gracefully inside the 45-degree red diamond edge
-    const cx = position.endsWith('right') ? width * 0.7 : width * 0.3;
-    const cy = position.startsWith('top') ? height * 0.34 : height * 0.66;
-    x = cx - size * 0.5;
-    y = cy - size * 0.5;
+    // Keep the seal comfortably inside the 45-degree red diamond edge
+    const cx = position.endsWith('right') ? width * 0.66 : width * 0.34;
+    const cy = position.startsWith('top') ? height * 0.36 : height * 0.64;
+    baseX = cx - size * 0.5;
+    baseY = cy - size * 0.5;
   } else {
     const margin = Math.round(clamp(minDim * 0.065, 16, Math.max(22, size * 0.65)));
-    x = position.endsWith('right') ? width - size - margin : margin;
-    y = position.startsWith('top') ? margin : height - size - margin;
+    baseX = position.endsWith('right') ? width - size - margin : margin;
+    baseY = position.startsWith('top') ? margin : height - size - margin;
   }
 
-  ctx.save();
-  const sealRed = 'rgba(185, 28, 28, 0.9)';
+  // Apply user normalized X/Y offset and clamp strictly inside exported canvas bounds so seal never protrudes
+  const offsetX = clamp(options.sealOffsetX ?? 0, -0.5, 0.5) * width;
+  const offsetY = clamp(options.sealOffsetY ?? 0, -0.5, 0.5) * height;
+  const boundPad = 4;
+  const x = clamp(baseX + offsetX, boundPad, Math.max(boundPad, width - size - boundPad));
+  const y = clamp(baseY + offsetY, boundPad, Math.max(boundPad, height - size - boundPad));
+
+  // Render onto a crisp 2x offscreen seal canvas so antique stone-carved distress never erases artwork underneath
+  const dpr = 2;
+  const sealCanvas = document.createElement('canvas');
+  sealCanvas.width = Math.max(1, Math.round(size * dpr));
+  sealCanvas.height = Math.max(1, Math.round(size * dpr));
+  const sctx = sealCanvas.getContext('2d');
+  if (!sctx) return;
+
+  sctx.scale(dpr, dpr);
+  const sealRed = antique ? 'rgba(176, 26, 24, 0.91)' : 'rgba(185, 28, 28, 0.9)';
 
   if (style === 'circle') {
-    ctx.fillStyle = sealRed;
-    ctx.beginPath();
-    ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(250, 245, 239, 0.45)';
-    ctx.lineWidth = Math.max(1, size * 0.03);
-    ctx.beginPath();
-    ctx.arc(x + size / 2, y + size / 2, size / 2 - Math.max(2.5, size * 0.06), 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#faf5ef';
+    sctx.fillStyle = sealRed;
+    sctx.beginPath();
+    sctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.strokeStyle = 'rgba(250, 245, 239, 0.48)';
+    sctx.lineWidth = Math.max(1, size * 0.032);
+    sctx.beginPath();
+    sctx.arc(size / 2, size / 2, size / 2 - Math.max(2.5, size * 0.06), 0, Math.PI * 2);
+    sctx.stroke();
+    sctx.fillStyle = '#faf5ef';
   } else if (style === 'outline') {
     const r = Math.max(3, Math.round(size * 0.09));
-    ctx.fillStyle = 'rgba(255, 250, 244, 0.16)';
-    ctx.strokeStyle = sealRed;
-    ctx.lineWidth = Math.max(2, size * 0.055);
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, r);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = sealRed;
+    const lw = Math.max(2, size * 0.06);
+    sctx.fillStyle = 'rgba(255, 250, 244, 0.14)';
+    sctx.strokeStyle = sealRed;
+    sctx.lineWidth = lw;
+    sctx.beginPath();
+    sctx.roundRect(lw * 0.5, lw * 0.5, size - lw, size - lw, r);
+    sctx.fill();
+    sctx.stroke();
+    sctx.fillStyle = sealRed;
   } else {
     // Classic solid cinnabar white-text seal (白文朱印)
     const r = Math.max(3, Math.round(size * 0.09));
-    ctx.fillStyle = sealRed;
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, r);
-    ctx.fill();
-    ctx.fillStyle = '#faf5ef';
+    sctx.fillStyle = sealRed;
+    sctx.beginPath();
+    sctx.roundRect(0, 0, size, size, r);
+    sctx.fill();
+    sctx.fillStyle = '#faf5ef';
   }
 
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  sctx.textAlign = 'center';
+  sctx.textBaseline = 'middle';
+
+  const drawSealGlyph = (ch: string, gx: number, gy: number, fs: number) => {
+    sctx.save();
+    sctx.translate(gx, gy);
+    if (antique) {
+      // Classic tall, slightly condensed stone-carved seal proportion
+      sctx.scale(0.84, 1.12);
+    }
+    sctx.font = `700 ${fs}px ${fontFamily}`;
+    sctx.fillText(ch, 0, 0);
+    sctx.restore();
+  };
 
   const chars = Array.from(text);
   const circleFactor = style === 'circle' ? 0.88 : 1;
   if (chars.length === 1) {
     const fs = Math.round(size * 0.6 * circleFactor);
-    ctx.font = `700 ${fs}px ${fontFamily}`;
-    ctx.fillText(chars[0], x + size / 2, y + size / 2 + 1);
+    drawSealGlyph(chars[0], size / 2, size / 2 + 1, fs);
   } else if (chars.length === 2) {
     const fs = Math.round(size * 0.4 * circleFactor);
-    ctx.font = `700 ${fs}px ${fontFamily}`;
-    ctx.fillText(chars[0], x + size / 2, y + size * 0.31);
-    ctx.fillText(chars[1], x + size / 2, y + size * 0.71);
+    drawSealGlyph(chars[0], size / 2, size * 0.31, fs);
+    drawSealGlyph(chars[1], size / 2, size * 0.71, fs);
   } else if (chars.length === 3) {
     const fs = Math.round(size * 0.35 * circleFactor);
-    ctx.font = `700 ${fs}px ${fontFamily}`;
-    ctx.fillText(chars[0], x + size * 0.7, y + size * 0.31);
-    ctx.fillText(chars[1], x + size * 0.7, y + size * 0.71);
-    ctx.fillText(chars[2], x + size * 0.3, y + size * 0.51);
+    drawSealGlyph(chars[0], size * 0.7, size * 0.31, fs);
+    drawSealGlyph(chars[1], size * 0.7, size * 0.71, fs);
+    drawSealGlyph(chars[2], size * 0.3, size * 0.51, fs);
   } else {
     const fs = Math.round(size * 0.36 * circleFactor);
-    ctx.font = `700 ${fs}px ${fontFamily}`;
     // 2x2 traditional right-to-left seal layout
-    const positions = [
-      [x + size * 0.71, y + size * 0.31],
-      [x + size * 0.71, y + size * 0.71],
-      [x + size * 0.29, y + size * 0.31],
-      [x + size * 0.29, y + size * 0.71],
+    const positions: [number, number][] = [
+      [size * 0.71, size * 0.31],
+      [size * 0.71, size * 0.71],
+      [size * 0.29, size * 0.31],
+      [size * 0.29, size * 0.71],
     ];
     chars.forEach((ch, idx) => {
       if (positions[idx]) {
-        ctx.fillText(ch, positions[idx][0], positions[idx][1]);
+        drawSealGlyph(ch, positions[idx][0], positions[idx][1], fs);
       }
     });
   }
 
+  // Authentic weathered stone-carved cinnabar distress (subtle organic ink-pad texture & border nicks)
+  if (antique) {
+    const rand = hashSealSeed(`${text}:${style}`);
+    sctx.save();
+    sctx.globalCompositeOperation = 'destination-out';
+
+    // Tiny micro-nicks along the outer border
+    const borderNicks = 10;
+    for (let i = 0; i < borderNicks; i++) {
+      const side = Math.floor(rand() * 4);
+      const t = rand() * size;
+      const nx = side === 0 ? t : side === 1 ? t : side === 2 ? rand() * 2.2 : size - rand() * 2.2;
+      const ny = side === 0 ? rand() * 2.2 : side === 1 ? size - rand() * 2.2 : t;
+      const nr = 0.6 + rand() * Math.max(1.1, size * 0.025);
+      sctx.fillStyle = `rgba(0,0,0,${(0.35 + rand() * 0.45).toFixed(2)})`;
+      sctx.beginPath();
+      sctx.arc(nx, ny, nr, 0, Math.PI * 2);
+      sctx.fill();
+    }
+
+    // Fine cinnabar ink-pad paper-tooth speckles across the stamp body
+    const speckles = 26;
+    for (let i = 0; i < speckles; i++) {
+      const sx = rand() * size;
+      const sy = rand() * size;
+      const sr = 0.35 + rand() * Math.max(0.85, size * 0.017);
+      sctx.fillStyle = `rgba(0,0,0,${(0.18 + rand() * 0.32).toFixed(2)})`;
+      sctx.beginPath();
+      sctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      sctx.fill();
+    }
+    sctx.restore();
+  }
+
+  ctx.save();
+  ctx.drawImage(sealCanvas, x, y, size, size);
   ctx.restore();
 }
 

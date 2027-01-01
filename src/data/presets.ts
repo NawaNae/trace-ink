@@ -476,6 +476,11 @@ export const DEFAULT_PAPER: PaperSettings = {
   hasCustomBgImage: false,
   customBgImageOpacity: 1,
   goldFlakeScale: 1.0,
+  pageMarginTop: 0,
+  pageMarginBottom: 0,
+  pageMarginLeft: 0,
+  pageMarginRight: 0,
+  autoWrapInMargins: true,
 };
 
 export const DEFAULT_COUPLET: CoupletSettings = {
@@ -575,6 +580,10 @@ export const DEFAULT_PREFS: AppPreferences = {
   lastDarkPaper: 'darkSlate',
   lightPaperBrushColor: '#1c1917',
   darkPaperBrushColor: '#f5f5f4',
+  uiMarginTop: 0,
+  uiMarginBottom: 0,
+  uiMarginLeft: 0,
+  uiMarginRight: 0,
 };
 
 /* ==================== Card & Postcard Presets ==================== */

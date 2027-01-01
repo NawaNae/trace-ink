@@ -6,6 +6,7 @@ import {
 import {
   computeCellGridLayout,
   computeScrollGridMetrics,
+  resolvePageMargins,
 } from '../engine/paperRenderer';
 import type {
   CardSettings,
@@ -64,7 +65,15 @@ export function computePracticeGridFit(
 ): GridFitMetrics {
   const safeW = Math.max(120, stageWidth || 900);
   const safeH = Math.max(120, stageHeight || 650);
-  const frameRect: RectBox = { x: 0, y: 0, width: safeW, height: safeH };
+  const margins = resolvePageMargins(safeW, safeH, paper);
+  const frameRect: RectBox = margins.hasCustom
+    ? {
+        x: margins.left,
+        y: margins.top,
+        width: Math.max(80, safeW - margins.left - margins.right),
+        height: Math.max(80, safeH - margins.top - margins.bottom),
+      }
+    : { x: 0, y: 0, width: safeW, height: safeH };
   const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
   const gridLabel = gridMeta?.label ?? '字格';
 

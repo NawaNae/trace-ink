@@ -17,6 +17,7 @@ interface TraceBlocksOverlayProps {
   editMode: boolean;
   selectedBlockId: string | null;
   frameRect: RectBox;
+  autoWrapInMargins?: boolean;
   zoom: number;
   scrollX: number;
   scrollY: number;
@@ -42,6 +43,7 @@ export const TraceBlocksOverlay: React.FC<TraceBlocksOverlayProps> = ({
   editMode,
   selectedBlockId,
   frameRect,
+  autoWrapInMargins = true,
   zoom,
   scrollX,
   scrollY,
@@ -269,7 +271,16 @@ export const TraceBlocksOverlay: React.FC<TraceBlocksOverlayProps> = ({
                   color: block.color || defaultColor,
                   opacity: effectiveOpacity,
                   textAlign: block.align,
-                  whiteSpace: 'pre',
+                  whiteSpace: autoWrapInMargins ? 'pre-wrap' : 'pre',
+                  overflowWrap: autoWrapInMargins ? 'anywhere' : undefined,
+                  maxWidth:
+                    autoWrapInMargins && !isVertical
+                      ? `${Math.max(40, Math.floor(frameRect.width - 8))}px`
+                      : undefined,
+                  maxHeight:
+                    autoWrapInMargins && isVertical
+                      ? `${Math.max(40, Math.floor(frameRect.height - 8))}px`
+                      : undefined,
                   writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb',
                   textOrientation: isVertical ? 'upright' : 'mixed',
                 }}

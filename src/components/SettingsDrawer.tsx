@@ -12,6 +12,7 @@ import {
   MousePointerClick,
   PenTool,
   RotateCcw,
+  Scan,
   Smartphone,
   Star,
   Sun,
@@ -285,6 +286,121 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               checked={brush.palmRejection}
               onChange={(v) => onChangeBrush({ ...brush, palmRejection: v })}
             />
+          </div>
+        </div>
+      </div>
+
+      {/* Section 2.5: Tablet Gesture-Safe UI Button Margins */}
+      <div>
+        <div className={sectionHeaderCls}>平板防手勢誤觸（上下左右按鈕邊距）</div>
+        <div className={`rounded-2xl border p-3.5 space-y-3 overflow-hidden ${cardCls}`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <Scan className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className={`text-xs font-semibold ${labelCls}`}>
+                  工具列與按鈕安全內縮邊距
+                </div>
+                <div className={`text-[11px] ${subCls}`}>
+                  避免平板上下通知列／導覽列、左右返回手勢誤觸按鈕
+                </div>
+              </div>
+            </div>
+            {((prefs.uiMarginTop ?? 0) > 0 ||
+              (prefs.uiMarginBottom ?? 0) > 0 ||
+              (prefs.uiMarginLeft ?? 0) > 0 ||
+              (prefs.uiMarginRight ?? 0) > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangePrefs({
+                    ...prefs,
+                    uiMarginTop: 0,
+                    uiMarginBottom: 0,
+                    uiMarginLeft: 0,
+                    uiMarginRight: 0,
+                  })
+                }
+                className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition ${
+                  isDarkUi
+                    ? 'bg-stone-900 border-stone-700 text-stone-300 hover:text-white'
+                    : 'bg-white border-stone-200 text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <RotateCcw className="w-3 h-3" /> 重設
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { label: '關閉', t: 0, b: 0, l: 0, r: 0 },
+              { label: '輕度', t: 16, b: 16, l: 12, r: 12 },
+              { label: '平板建議', t: 28, b: 28, l: 20, r: 20 },
+              { label: '大邊距', t: 44, b: 44, l: 32, r: 32 },
+            ].map((p) => {
+              const active =
+                (prefs.uiMarginTop ?? 0) === p.t &&
+                (prefs.uiMarginBottom ?? 0) === p.b &&
+                (prefs.uiMarginLeft ?? 0) === p.l &&
+                (prefs.uiMarginRight ?? 0) === p.r;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() =>
+                    onChangePrefs({
+                      ...prefs,
+                      uiMarginTop: p.t,
+                      uiMarginBottom: p.b,
+                      uiMarginLeft: p.l,
+                      uiMarginRight: p.r,
+                    })
+                  }
+                  className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold border transition ${
+                    active
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                      : isDarkUi
+                        ? 'bg-stone-900/80 border-stone-700 text-stone-300 hover:text-white'
+                        : 'bg-white border-stone-200 text-stone-600 hover:border-stone-400'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+            {(
+              [
+                { key: 'uiMarginTop', label: '上方按鈕邊距' },
+                { key: 'uiMarginBottom', label: '下方按鈕邊距' },
+                { key: 'uiMarginLeft', label: '左側按鈕邊距' },
+                { key: 'uiMarginRight', label: '右側按鈕邊距' },
+              ] as const
+            ).map(({ key, label }) => {
+              const val = prefs[key] ?? 0;
+              return (
+                <div key={key}>
+                  <div className="flex justify-between text-[11px] mb-0.5">
+                    <span className={`font-medium ${labelCls}`}>{label}</span>
+                    <span className={`font-mono ${subCls}`}>{val} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={72}
+                    step={2}
+                    value={val}
+                    onChange={(e) =>
+                      onChangePrefs({ ...prefs, [key]: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-600"
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

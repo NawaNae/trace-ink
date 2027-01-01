@@ -517,7 +517,54 @@ export function renderPaperBackground(
   );
 }
 
-/* ==================== Grid & Scroll Layout Metrics ==================== */
+/* ==================== Page Margins, Grid & Scroll Layout Metrics ==================== */
+
+export interface ResolvedPageMargins {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+  hasCustom: boolean;
+}
+
+/**
+ * Resolves effective writable page margins (base breathing room + user custom margins),
+ * proportionally clamped so the writable region always stays at least 120×120 px.
+ */
+export function resolvePageMargins(
+  width: number,
+  height: number,
+  paper: PaperSettings
+): ResolvedPageMargins {
+  const base = Math.max(16, Math.min(36, Math.floor(Math.min(width, height) * 0.045)));
+  const extraTop = Math.max(0, Math.round(paper.pageMarginTop ?? 0));
+  const extraRight = Math.max(0, Math.round(paper.pageMarginRight ?? 0));
+  const extraBottom = Math.max(0, Math.round(paper.pageMarginBottom ?? 0));
+  const extraLeft = Math.max(0, Math.round(paper.pageMarginLeft ?? 0));
+  const hasCustom =
+    extraTop > 0 || extraRight > 0 || extraBottom > 0 || extraLeft > 0;
+
+  const rawLeft = base + extraLeft;
+  const rawRight = base + extraRight;
+  const rawTop = base + extraTop;
+  const rawBottom = base + extraBottom;
+
+  const maxSumX = Math.max(32, width - 120);
+  const sumX = rawLeft + rawRight;
+  const scaleX = sumX > maxSumX ? maxSumX / sumX : 1;
+
+  const maxSumY = Math.max(32, height - 120);
+  const sumY = rawTop + rawBottom;
+  const scaleY = sumY > maxSumY ? maxSumY / sumY : 1;
+
+  return {
+    top: Math.round(rawTop * scaleY),
+    right: Math.round(rawRight * scaleX),
+    bottom: Math.round(rawBottom * scaleY),
+    left: Math.round(rawLeft * scaleX),
+    hasCustom,
+  };
+}
 
 export interface GridLayout {
   padX: number;
@@ -535,6 +582,7 @@ export interface ScrollGridMetrics {
   /** +1 for downward (horizontal) or rightward (vertical LTR); -1 for leftward (vertical RTL) */
   growSign: 1 | -1;
   padX: number;
+  padRight: number;
   padY: number;
   cellSize: number;
   lineCells: number;
@@ -550,13 +598,13 @@ export function computeCellGridLayout(
   paper: PaperSettings
 ): GridLayout {
   const cellSize = clamp(paper.gridSize, 40, 180);
-  const margin = Math.max(16, Math.min(36, Math.floor(Math.min(width, height) * 0.045)));
+  const m = resolvePageMargins(width, height, paper);
   const isManuscript = paper.gridType === 'manuscript';
   const gapY = isManuscript && paper.direction === 'horizontal' ? Math.round(cellSize * 0.24) : 0;
   const gapX = isManuscript && paper.direction === 'vertical' ? Math.round(cellSize * 0.24) : 0;
 
-  const availW = Math.max(cellSize, width - margin * 2);
-  const availH = Math.max(cellSize, height - margin * 2);
+  const availW = Math.max(cellSize, width - m.left - m.right);
+  const availH = Math.max(cellSize, height - m.top - m.bottom);
 
   const cols = Math.max(1, Math.floor((availW + gapX) / (cellSize + gapX)));
   const rows = Math.max(1, Math.floor((availH + gapY) / (cellSize + gapY)));
@@ -564,8 +612,8 @@ export function computeCellGridLayout(
   const totalW = cols * cellSize + (cols - 1) * gapX;
   const totalH = rows * cellSize + (rows - 1) * gapY;
 
-  const padX = Math.floor((width - totalW) / 2);
-  const padY = Math.floor((height - totalH) / 2);
+  const padX = m.left + Math.floor((availW - totalW) / 2);
+  const padY = m.top + Math.floor((availH - totalH) / 2);
 
   return { padX, padY, cellSize, cols, rows, gapY, gapX };
 }
@@ -575,24 +623,33 @@ export function computeScrollGridMetrics(
   height: number,
   paper: PaperSettings
 ): ScrollGridMetrics {
-  const lineCells = clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24);
-  const margin = Math.max(16, Math.min(36, Math.floor(Math.min(width, height) * 0.045)));
+  const m = resolvePageMargins(width, height, paper);
   const isManuscript = paper.gridType === 'manuscript';
+  const autoWrap = paper.autoWrapInMargins !== false;
 
   if (paper.direction === 'horizontal') {
-    const availW = Math.max(80, width - margin * 2);
-    const maxFit = Math.floor(availW / lineCells);
-    const cellSize = clamp(Math.min(paper.gridSize, maxFit), 34, 180);
+    const availW = Math.max(80, width - m.left - m.right);
+    let cellSize: number;
+    let lineCells: number;
+    if (autoWrap) {
+      cellSize = clamp(Math.min(paper.gridSize, availW), 34, 180);
+      lineCells = Math.max(1, Math.floor(availW / cellSize));
+    } else {
+      lineCells = clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24);
+      const maxFit = Math.floor(availW / lineCells);
+      cellSize = clamp(Math.min(paper.gridSize, maxFit), 34, 180);
+    }
     const gapX = 0;
     const gapY = isManuscript ? Math.round(cellSize * 0.24) : 0;
     const totalW = lineCells * cellSize;
-    const padX = Math.floor((width - totalW) / 2);
-    const padY = margin;
+    const padX = m.left + Math.floor((availW - totalW) / 2);
+    const padY = m.top;
     return {
       isScroll: paper.layoutMode === 'scroll',
       axis: 'y',
       growSign: 1,
       padX,
+      padRight: m.right,
       padY,
       cellSize,
       lineCells,
@@ -603,15 +660,23 @@ export function computeScrollGridMetrics(
     };
   }
 
-  // Vertical scroll: fixed `lineCells` rows per column, infinite columns along X
-  const availH = Math.max(80, height - margin * 2);
-  const maxFit = Math.floor(availH / lineCells);
-  const cellSize = clamp(Math.min(paper.gridSize, maxFit), 34, 180);
+  // Vertical scroll: fixed or auto-wrapped rows per column, infinite columns along X
+  const availH = Math.max(80, height - m.top - m.bottom);
+  let cellSize: number;
+  let lineCells: number;
+  if (autoWrap) {
+    cellSize = clamp(Math.min(paper.gridSize, availH), 34, 180);
+    lineCells = Math.max(1, Math.floor(availH / cellSize));
+  } else {
+    lineCells = clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24);
+    const maxFit = Math.floor(availH / lineCells);
+    cellSize = clamp(Math.min(paper.gridSize, maxFit), 34, 180);
+  }
   const gapX = isManuscript ? Math.round(cellSize * 0.24) : 0;
   const gapY = 0;
   const totalH = lineCells * cellSize;
-  const padX = margin;
-  const padY = Math.floor((height - totalH) / 2);
+  const padX = m.left;
+  const padY = m.top + Math.floor((availH - totalH) / 2);
   const verticalOrder = paper.verticalOrder ?? 'rtl';
 
   return {
@@ -619,6 +684,7 @@ export function computeScrollGridMetrics(
     axis: 'x',
     growSign: verticalOrder === 'ltr' ? 1 : -1,
     padX,
+    padRight: m.right,
     padY,
     cellSize,
     lineCells,
@@ -631,13 +697,14 @@ export function computeScrollGridMetrics(
 
 /**
  * Splits text by explicit newlines (\n) so modern & classical poetry respect line/stanza breaks,
- * while wrapping long lines cleanly at `maxCharsPerLine`.
+ * while optionally wrapping long lines cleanly at `maxCharsPerLine` inside page margins.
  */
 export function buildWrappedLines(
   displayText: string,
-  maxCharsPerLine: number
+  maxCharsPerLine: number,
+  autoWrap = true
 ): string[][] {
-  const safeMax = Math.max(1, maxCharsPerLine);
+  const safeMax = autoWrap ? Math.max(1, maxCharsPerLine) : Number.MAX_SAFE_INTEGER;
   const rawLines = displayText.replace(/\r/g, '').split('\n');
   const wrapped: string[][] = [];
 
@@ -681,17 +748,19 @@ export function computeTotalTracePages(
     return 1;
   }
 
+  const autoWrap = paper.autoWrapInMargins !== false;
   const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
   if (gridMeta?.isCellGrid) {
     const { cols, rows } = computeCellGridLayout(width, height, paper);
     if (paper.direction === 'vertical') {
-      const lines = buildWrappedLines(displayText, rows);
+      const lines = buildWrappedLines(displayText, rows, autoWrap);
       return Math.max(1, Math.ceil(lines.length / Math.max(1, cols)));
     }
-    const lines = buildWrappedLines(displayText, cols);
+    const lines = buildWrappedLines(displayText, cols, autoWrap);
     return Math.max(1, Math.ceil(lines.length / Math.max(1, rows)));
   }
 
+  const m = resolvePageMargins(width, height, paper);
   const isLined = paper.gridType === 'lined' || paper.gridType === 'slanted';
   const lineHeight = isLined
     ? Math.max(32, Math.round(paper.gridSize * (paper.gridType === 'slanted' ? 0.72 : 0.65)))
@@ -700,18 +769,21 @@ export function computeTotalTracePages(
 
   if (paper.direction === 'vertical' && !isLined) {
     const colWidth = Math.round(lineHeight * 1.05);
-    const colsPerPage = Math.max(1, Math.floor((width - 72) / colWidth));
-    const rowsPerCol = Math.max(1, Math.floor((height - 72) / (fontSize * 1.18)));
-    const lines = buildWrappedLines(displayText, rowsPerCol);
+    const availW = Math.max(colWidth, width - m.left - m.right);
+    const availH = Math.max(fontSize * 1.2, height - m.top - m.bottom);
+    const colsPerPage = Math.max(1, Math.floor(availW / colWidth));
+    const rowsPerCol = Math.max(1, Math.floor(availH / (fontSize * 1.18)));
+    const lines = buildWrappedLines(displayText, rowsPerCol, autoWrap);
     return Math.max(1, Math.ceil(lines.length / colsPerPage));
   }
 
-  const startX = paper.gridType === 'lined' ? 68 : 32;
-  const maxX = width - 28;
+  const startX = paper.gridType === 'lined' ? m.left + 40 : m.left;
+  const maxX = Math.max(startX + fontSize, width - m.right);
   const stepX = fontSize * 1.12;
   const charsPerLine = Math.max(1, Math.floor((maxX - startX) / stepX));
-  const linesPerPage = Math.max(1, Math.floor((height - 56) / lineHeight));
-  const lines = buildWrappedLines(displayText, charsPerLine);
+  const availH = Math.max(lineHeight, height - m.top - m.bottom);
+  const linesPerPage = Math.max(1, Math.floor(availH / lineHeight));
+  const lines = buildWrappedLines(displayText, charsPerLine, autoWrap);
   return Math.max(1, Math.ceil(lines.length / linesPerPage));
 }
 
@@ -731,30 +803,45 @@ export function computeScrollTraceExtent(
 
   const metrics = computeScrollGridMetrics(width, height, paper);
   const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
+  const autoWrap = paper.autoWrapInMargins !== false;
 
   if (!displayText.trim() || trace.mode !== 'overlay') {
     return metrics.axis === 'y' ? height : width;
   }
 
   if (gridMeta?.isCellGrid) {
-    const lines = buildWrappedLines(displayText, metrics.lineCells);
+    const lines = buildWrappedLines(displayText, metrics.lineCells, autoWrap);
     if (metrics.axis === 'y') {
       return metrics.padY * 2 + Math.max(lines.length, 1) * metrics.stepY;
     }
-    return metrics.padX * 2 + Math.max(lines.length, 1) * metrics.stepX;
+    return metrics.padX + metrics.padRight + Math.max(lines.length, 1) * metrics.stepX;
   }
 
+  const m = resolvePageMargins(width, height, paper);
   const isLined = paper.gridType === 'lined' || paper.gridType === 'slanted';
   const lineHeight = isLined
     ? Math.max(32, Math.round(paper.gridSize * (paper.gridType === 'slanted' ? 0.72 : 0.65)))
     : Math.max(44, Math.round(paper.gridSize * 0.92));
-  const lines = buildWrappedLines(displayText, metrics.lineCells);
+  const fontSize = Math.round(lineHeight * trace.fontScale * (isLined ? 0.84 : 0.78));
 
   if (paper.direction === 'vertical' && !isLined) {
     const colWidth = Math.round(lineHeight * 1.05);
-    return 72 + Math.max(lines.length, 1) * colWidth;
+    const availH = Math.max(fontSize * 1.2, height - m.top - m.bottom);
+    const rowsPerCol = autoWrap
+      ? Math.max(1, Math.floor(availH / (fontSize * 1.18)))
+      : clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24);
+    const lines = buildWrappedLines(displayText, rowsPerCol, autoWrap);
+    return m.left + m.right + Math.max(lines.length, 1) * colWidth;
   }
-  return 72 + Math.max(lines.length, 1) * lineHeight;
+
+  const startX = paper.gridType === 'lined' ? m.left + 40 : m.left;
+  const maxX = Math.max(startX + fontSize, width - m.right);
+  const stepX = fontSize * 1.12;
+  const charsPerLine = autoWrap
+    ? Math.max(1, Math.floor((maxX - startX) / stepX))
+    : clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24);
+  const lines = buildWrappedLines(displayText, charsPerLine, autoWrap);
+  return m.top + m.bottom + Math.max(lines.length, 1) * lineHeight;
 }
 
 /* ==================== Single Cell Drawing Helper ==================== */
@@ -827,7 +914,24 @@ export function renderGridLayer(
   scrollX = 0,
   scrollY = 0
 ): void {
-  if (paper.gridType === 'none') return;
+  const margins = resolvePageMargins(width, height, paper);
+  if (paper.gridType === 'none') {
+    if (!margins.hasCustom) return;
+    // Draw a subtle dashed writable-margin frame when custom page margins are active on blank paper
+    ctx.save();
+    ctx.strokeStyle = paper.gridColor;
+    ctx.globalAlpha = Math.min(0.24, Math.max(0.14, paper.gridOpacity * 0.55));
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 6]);
+    ctx.strokeRect(
+      margins.left + 0.5,
+      margins.top + 0.5,
+      Math.max(10, width - margins.left - margins.right),
+      Math.max(10, height - margins.top - margins.bottom)
+    );
+    ctx.restore();
+    return;
+  }
 
   ctx.save();
   ctx.strokeStyle = paper.gridColor;
@@ -839,7 +943,7 @@ export function renderGridLayer(
   if (gridMeta?.isCellGrid && isScroll) {
     const m = computeScrollGridMetrics(width, height, paper);
     if (m.axis === 'y') {
-      // Horizontal scroll: fixed `lineCells` columns, infinite rows downward
+      // Horizontal scroll: fixed or auto-wrapped columns, infinite rows downward
       const firstRow = Math.max(0, Math.floor((scrollY - m.padY) / m.stepY) - 1);
       const lastRow = Math.max(
         firstRow,
@@ -869,9 +973,9 @@ export function renderGridLayer(
       }
       ctx.stroke();
     } else {
-      // Vertical scroll: fixed `lineCells` rows, infinite columns along X
+      // Vertical scroll: fixed or auto-wrapped rows per column, infinite columns along X
       const originX =
-        m.growSign === 1 ? m.padX : width - m.padX - m.cellSize;
+        m.growSign === 1 ? m.padX : width - m.padRight - m.cellSize;
       const firstCol =
         m.growSign === 1
           ? Math.max(0, Math.floor((scrollX - originX) / m.stepX) - 1)
@@ -927,40 +1031,52 @@ export function renderGridLayer(
     ctx.strokeRect(padX - 3, padY - 3, totalW + 6, totalH + 6);
   } else if (paper.gridType === 'lined') {
     const lineHeight = Math.max(32, Math.round(paper.gridSize * 0.65));
-    const marginTop = 28;
+    const marginTop = margins.top;
+    const leftEdge = margins.left;
+    const rightEdge = Math.max(leftEdge + 40, width - margins.right);
+    const maxY = isScroll ? height + 2 : Math.max(marginTop + lineHeight, height - margins.bottom);
     ctx.lineWidth = 1;
     ctx.setLineDash([]);
     const startLine = Math.max(0, Math.floor((scrollY - marginTop) / lineHeight));
-    const endLine = Math.ceil((scrollY + height - marginTop) / lineHeight);
+    const endLine = Math.ceil((scrollY + maxY - marginTop) / lineHeight);
     for (let l = startLine; l <= endLine; l++) {
       const y = marginTop + l * lineHeight - scrollY;
-      if (y < -2 || y > height + 2) continue;
+      if (y < (isScroll ? -2 : marginTop - 1) || y > maxY + 2) continue;
       ctx.beginPath();
-      ctx.moveTo(16, y + 0.5);
-      ctx.lineTo(width - 16, y + 0.5);
+      ctx.moveTo(leftEdge, y + 0.5);
+      ctx.lineTo(rightEdge, y + 0.5);
       ctx.stroke();
     }
     ctx.globalAlpha = paper.gridOpacity * 0.85;
-    const marginX = 56 - scrollX;
-    if (marginX >= 0 && marginX <= width) {
+    const marginX = leftEdge + 36 - scrollX;
+    if (marginX >= leftEdge && marginX <= rightEdge) {
       ctx.beginPath();
-      ctx.moveTo(marginX, 0);
-      ctx.lineTo(marginX, height);
+      ctx.moveTo(marginX, isScroll ? 0 : marginTop);
+      ctx.lineTo(marginX, isScroll ? height : maxY);
       ctx.stroke();
     }
   } else if (paper.gridType === 'slanted') {
     const lineHeight = Math.max(36, Math.round(paper.gridSize * 0.72));
-    const marginTop = 28;
+    const marginTop = margins.top;
+    const leftEdge = margins.left;
+    const rightEdge = Math.max(leftEdge + 40, width - margins.right);
+    const maxY = isScroll ? height + 2 : Math.max(marginTop + lineHeight, height - margins.bottom);
+    ctx.save();
+    if (margins.hasCustom && !isScroll) {
+      ctx.beginPath();
+      ctx.rect(leftEdge, marginTop, rightEdge - leftEdge, maxY - marginTop);
+      ctx.clip();
+    }
     ctx.lineWidth = 1;
     ctx.setLineDash([]);
     const startLine = Math.max(0, Math.floor((scrollY - marginTop) / lineHeight));
-    const endLine = Math.ceil((scrollY + height - marginTop) / lineHeight);
+    const endLine = Math.ceil((scrollY + maxY - marginTop) / lineHeight);
     for (let l = startLine; l <= endLine; l++) {
       const y = marginTop + l * lineHeight - scrollY;
-      if (y < -2 || y > height + 2) continue;
+      if (y < (isScroll ? -2 : marginTop - 1) || y > maxY + 2) continue;
       ctx.beginPath();
-      ctx.moveTo(16, y + 0.5);
-      ctx.lineTo(width - 16, y + 0.5);
+      ctx.moveTo(leftEdge, y + 0.5);
+      ctx.lineTo(rightEdge, y + 0.5);
       ctx.stroke();
     }
     ctx.lineWidth = 0.7;
@@ -975,24 +1091,36 @@ export function renderGridLayer(
       ctx.lineTo(x + slantDx, 0);
       ctx.stroke();
     }
+    ctx.restore();
   } else if (paper.gridType === 'square') {
     const step = Math.max(20, Math.round(paper.gridSize * 0.45));
+    ctx.save();
+    const xStart = margins.hasCustom ? margins.left : 0;
+    const yStart = margins.hasCustom ? margins.top : 0;
+    const xEnd = margins.hasCustom ? Math.max(xStart + step, width - margins.right) : width;
+    const yEnd = margins.hasCustom ? Math.max(yStart + step, height - margins.bottom) : height;
+    if (margins.hasCustom) {
+      ctx.beginPath();
+      ctx.rect(xStart, yStart, xEnd - xStart, yEnd - yStart);
+      ctx.clip();
+    }
     ctx.lineWidth = 0.85;
     ctx.setLineDash([]);
     const ox = ((scrollX % step) + step) % step;
     const oy = ((scrollY % step) + step) % step;
-    for (let x = step - ox; x < width; x += step) {
+    for (let x = xStart + (margins.hasCustom ? 0 : step) - ox; x <= xEnd; x += step) {
       ctx.beginPath();
-      ctx.moveTo(x + 0.5, 0);
-      ctx.lineTo(x + 0.5, height);
+      ctx.moveTo(x + 0.5, yStart);
+      ctx.lineTo(x + 0.5, yEnd);
       ctx.stroke();
     }
-    for (let y = step - oy; y < height; y += step) {
+    for (let y = yStart + (margins.hasCustom ? 0 : step) - oy; y <= yEnd; y += step) {
       ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(width, y + 0.5);
+      ctx.moveTo(xStart, y + 0.5);
+      ctx.lineTo(xEnd, y + 0.5);
       ctx.stroke();
     }
+    ctx.restore();
   }
 
   ctx.restore();
@@ -1018,6 +1146,7 @@ export function renderTraceTextLayer(
   const isScroll = paper.layoutMode === 'scroll';
   const horizontalOrder = paper.horizontalOrder ?? 'ltr';
   const verticalOrder = paper.verticalOrder ?? 'rtl';
+  const autoWrap = paper.autoWrapInMargins !== false;
 
   ctx.save();
   ctx.fillStyle = trace.color;
@@ -1030,7 +1159,7 @@ export function renderTraceTextLayer(
     const fontSize = Math.round(m.cellSize * trace.fontScale);
     ctx.font = `${fontSize}px ${fontFamily}`;
 
-    const lines = buildWrappedLines(displayText, m.lineCells);
+    const lines = buildWrappedLines(displayText, m.lineCells, autoWrap);
 
     if (m.axis === 'y') {
       // Horizontal scroll: each wrapped line is one row (r = 0..∞)
@@ -1043,7 +1172,8 @@ export function renderTraceTextLayer(
         const rowChars = lines[r];
         if (!rowChars || rowChars.length === 0) continue;
         const cy = m.padY + r * m.stepY + m.cellSize / 2 - scrollY;
-        for (let i = 0; i < rowChars.length; i++) {
+        const maxDraw = Math.min(rowChars.length, m.lineCells);
+        for (let i = 0; i < maxDraw; i++) {
           const ch = rowChars[i];
           if (ch === ' ') continue;
           const col =
@@ -1055,7 +1185,7 @@ export function renderTraceTextLayer(
     } else {
       // Vertical scroll: each wrapped line is one column (c = 0..∞)
       const originX =
-        m.growSign === 1 ? m.padX : width - m.padX - m.cellSize;
+        m.growSign === 1 ? m.padX : width - m.padRight - m.cellSize;
       const firstCol =
         m.growSign === 1
           ? Math.max(0, Math.floor((scrollX - originX) / m.stepX) - 1)
@@ -1070,7 +1200,8 @@ export function renderTraceTextLayer(
         const colChars = lines[c];
         if (!colChars || colChars.length === 0) continue;
         const cx = originX + m.growSign * c * m.stepX + m.cellSize / 2 - scrollX;
-        for (let r = 0; r < colChars.length; r++) {
+        const maxDraw = Math.min(colChars.length, m.lineCells);
+        for (let r = 0; r < maxDraw; r++) {
           const ch = colChars[r];
           if (ch === ' ') continue;
           const cy = m.padY + r * m.stepY + m.cellSize / 2 - scrollY;
@@ -1084,7 +1215,7 @@ export function renderTraceTextLayer(
   }
 
   if (gridMeta?.isCellGrid) {
-    // Paged cell-grid mode: respect explicit line breaks (\n) for poetry!
+    // Paged cell-grid mode: respect explicit line breaks (\n) and auto-wrap within page margins
     const { padX, padY, cellSize, cols, rows, gapX, gapY } = computeCellGridLayout(
       width,
       height,
@@ -1094,7 +1225,7 @@ export function renderTraceTextLayer(
     ctx.font = `${fontSize}px ${fontFamily}`;
 
     if (paper.direction === 'vertical') {
-      const lines = buildWrappedLines(displayText, rows);
+      const lines = buildWrappedLines(displayText, rows, autoWrap);
       const startColIdx = Math.max(0, pageIndex) * cols;
       const pageLines = lines.slice(startColIdx, startColIdx + cols);
 
@@ -1104,7 +1235,8 @@ export function renderTraceTextLayer(
         const col =
           verticalOrder === 'rtl' ? cols - 1 - lineIdx : lineIdx;
         const cx = padX + col * (cellSize + gapX) + cellSize / 2;
-        for (let r = 0; r < colChars.length; r++) {
+        const maxDraw = Math.min(colChars.length, rows);
+        for (let r = 0; r < maxDraw; r++) {
           const ch = colChars[r];
           if (ch === ' ') continue;
           const cy = padY + r * (cellSize + gapY) + cellSize / 2;
@@ -1112,7 +1244,7 @@ export function renderTraceTextLayer(
         }
       }
     } else {
-      const lines = buildWrappedLines(displayText, cols);
+      const lines = buildWrappedLines(displayText, cols, autoWrap);
       const startRowIdx = Math.max(0, pageIndex) * rows;
       const pageLines = lines.slice(startRowIdx, startRowIdx + rows);
 
@@ -1120,7 +1252,8 @@ export function renderTraceTextLayer(
         const rowChars = pageLines[rowIdx];
         if (rowChars.length === 0) continue;
         const cy = padY + rowIdx * (cellSize + gapY) + cellSize / 2;
-        for (let i = 0; i < rowChars.length; i++) {
+        const maxDraw = Math.min(rowChars.length, cols);
+        for (let i = 0; i < maxDraw; i++) {
           const ch = rowChars[i];
           if (ch === ' ') continue;
           const col = horizontalOrder === 'rtl' ? cols - 1 - i : i;
@@ -1134,7 +1267,8 @@ export function renderTraceTextLayer(
     return;
   }
 
-  // Non-cell grid modes (lined, slanted, square, none)
+  // Non-cell grid modes (lined, slanted, square, none) with page margins & font-size auto-wrap
+  const margins = resolvePageMargins(width, height, paper);
   const isLined = paper.gridType === 'lined' || paper.gridType === 'slanted';
   const lineHeight = isLined
     ? Math.max(32, Math.round(paper.gridSize * (paper.gridType === 'slanted' ? 0.72 : 0.65)))
@@ -1144,17 +1278,20 @@ export function renderTraceTextLayer(
 
   if (paper.direction === 'vertical' && !isLined) {
     const colWidth = Math.round(lineHeight * 1.05);
-    const padX = 36;
-    const padY = 36;
-    const rowsPerCol = isScroll
-      ? clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24)
-      : Math.max(1, Math.floor((height - padY * 2) / (fontSize * 1.18)));
-    const lines = buildWrappedLines(displayText, rowsPerCol);
+    const availW = Math.max(colWidth, width - margins.left - margins.right);
+    const availH = Math.max(fontSize * 1.2, height - margins.top - margins.bottom);
+    const rowsPerCol =
+      isScroll && !autoWrap
+        ? clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24)
+        : Math.max(1, Math.floor(availH / (fontSize * 1.18)));
+    const lines = buildWrappedLines(displayText, rowsPerCol, autoWrap);
 
     if (isScroll) {
       const growSign = verticalOrder === 'ltr' ? 1 : -1;
       const originX =
-        growSign === 1 ? padX + colWidth / 2 : width - padX - colWidth / 2;
+        growSign === 1
+          ? margins.left + colWidth / 2
+          : width - margins.right - colWidth / 2;
       for (let c = 0; c < lines.length; c++) {
         const x = originX + growSign * c * colWidth - scrollX;
         if (x < -colWidth || x > width + colWidth) continue;
@@ -1162,18 +1299,18 @@ export function renderTraceTextLayer(
         for (let r = 0; r < colChars.length; r++) {
           const ch = colChars[r];
           if (ch === ' ') continue;
-          const y = padY + fontSize / 2 + r * fontSize * 1.18 - scrollY;
+          const y = margins.top + fontSize / 2 + r * fontSize * 1.18 - scrollY;
           ctx.fillText(ch, x, y);
         }
       }
     } else {
-      const colsPerPage = Math.max(1, Math.floor((width - padX * 2) / colWidth));
+      const colsPerPage = Math.max(1, Math.floor(availW / colWidth));
       const startIdx = Math.max(0, pageIndex) * colsPerPage;
       const pageLines = lines.slice(startIdx, startIdx + colsPerPage);
       const startX =
         verticalOrder === 'rtl'
-          ? width - padX - colWidth / 2
-          : padX + colWidth / 2;
+          ? width - margins.right - colWidth / 2
+          : margins.left + colWidth / 2;
       const dirSign = verticalOrder === 'rtl' ? -1 : 1;
 
       for (let c = 0; c < pageLines.length; c++) {
@@ -1182,28 +1319,29 @@ export function renderTraceTextLayer(
         for (let r = 0; r < colChars.length; r++) {
           const ch = colChars[r];
           if (ch === ' ') continue;
-          ctx.fillText(ch, x, padY + fontSize / 2 + r * fontSize * 1.18);
+          ctx.fillText(ch, x, margins.top + fontSize / 2 + r * fontSize * 1.18);
         }
       }
     }
   } else {
-    const startX = paper.gridType === 'lined' ? 68 : 32;
-    const maxX = width - 28;
+    const startX = paper.gridType === 'lined' ? margins.left + 40 : margins.left;
+    const maxX = Math.max(startX + fontSize, width - margins.right);
     const stepX = fontSize * 1.12;
-    const charsPerLine = isScroll
-      ? clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24)
-      : Math.max(1, Math.floor((maxX - startX) / stepX));
-    const lines = buildWrappedLines(displayText, charsPerLine);
-    const baseY = isLined ? 28 + lineHeight * 0.56 : 36 + fontSize * 0.5;
+    const charsPerLine =
+      isScroll && !autoWrap
+        ? clamp(Math.round(paper.scrollLineCells ?? 5), 2, 24)
+        : Math.max(1, Math.floor((maxX - startX) / stepX));
+    const lines = buildWrappedLines(displayText, charsPerLine, autoWrap);
+    const baseY = isLined ? margins.top + lineHeight * 0.56 : margins.top + fontSize * 0.5;
 
     if (isScroll) {
       const totalLineW = charsPerLine * stepX;
+      const availLineW = Math.max(fontSize, maxX - startX);
       const leftAnchor =
         paper.gridType === 'lined'
           ? startX + fontSize * 0.5
-          : Math.max(startX, (width - totalLineW) * 0.5) + fontSize * 0.5;
-      const rightAnchor =
-        leftAnchor + (charsPerLine - 1) * stepX;
+          : startX + Math.max(0, (availLineW - totalLineW) * 0.5) + fontSize * 0.5;
+      const rightAnchor = leftAnchor + (charsPerLine - 1) * stepX;
 
       for (let r = 0; r < lines.length; r++) {
         const y = baseY + r * lineHeight - scrollY;
@@ -1220,7 +1358,8 @@ export function renderTraceTextLayer(
         }
       }
     } else {
-      const linesPerPage = Math.max(1, Math.floor((height - 56) / lineHeight));
+      const availH = Math.max(lineHeight, height - margins.top - margins.bottom);
+      const linesPerPage = Math.max(1, Math.floor(availH / lineHeight));
       const startIdx = Math.max(0, pageIndex) * linesPerPage;
       const pageLines = lines.slice(startIdx, startIdx + linesPerPage);
       const leftAnchor = startX + fontSize * 0.5;

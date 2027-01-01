@@ -8,6 +8,8 @@ import {
   MoveHorizontal,
   MoveVertical,
   Palette,
+  RotateCcw,
+  Scan,
   Sparkles,
   Sun,
   Trash2,
@@ -524,47 +526,177 @@ export const PaperDrawer: React.FC<PaperDrawerProps> = ({
 
         {paper.layoutMode === 'scroll' && (
           <div className="pt-1 space-y-2">
-            <div className="flex justify-between text-xs">
-              <span className="text-stone-600 font-medium">
-                {paper.direction === 'horizontal'
-                  ? '每列字數（無限往下）'
-                  : (paper.verticalOrder ?? 'rtl') === 'ltr'
-                    ? '每行字數（無限往右）'
-                    : '每行字數（無限往左）'}
-              </span>
-              <span className="font-mono text-stone-700 font-semibold">
-                {paper.scrollLineCells ?? 5} 字
-              </span>
-            </div>
-            <input
-              type="range"
-              min={3}
-              max={16}
-              step={1}
-              value={paper.scrollLineCells ?? 5}
-              onChange={(e) =>
-                onChange({ ...paper, scrollLineCells: Number(e.target.value) })
-              }
-              className="w-full accent-stone-900"
-            />
-            <div className="flex items-center gap-1.5">
-              {[4, 5, 6, 7, 8, 10].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => onChange({ ...paper, scrollLineCells: n })}
-                  className={`flex-1 py-1 rounded-lg text-[11px] font-mono border transition ${
-                    (paper.scrollLineCells ?? 5) === n
-                      ? 'bg-amber-600 text-white border-amber-600'
-                      : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+            {paper.autoWrapInMargins !== false ? (
+              <div className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                已開啟「頁邊內自動換行」：將依目前頁邊距與字格大小自動計算每行字數（關閉自動換行即可手動鎖定字數）
+              </div>
+            ) : (
+              <>
+                <div className="flex justify-between text-xs">
+                  <span className="text-stone-600 font-medium">
+                    {paper.direction === 'horizontal'
+                      ? '每列字數（無限往下）'
+                      : (paper.verticalOrder ?? 'rtl') === 'ltr'
+                        ? '每行字數（無限往右）'
+                        : '每行字數（無限往左）'}
+                  </span>
+                  <span className="font-mono text-stone-700 font-semibold">
+                    {paper.scrollLineCells ?? 5} 字
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={3}
+                  max={16}
+                  step={1}
+                  value={paper.scrollLineCells ?? 5}
+                  onChange={(e) =>
+                    onChange({ ...paper, scrollLineCells: Number(e.target.value) })
+                  }
+                  className="w-full accent-stone-900"
+                />
+                <div className="flex items-center gap-1.5">
+                  {[4, 5, 6, 7, 8, 10].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => onChange({ ...paper, scrollLineCells: n })}
+                      className={`flex-1 py-1 rounded-lg text-[11px] font-mono border transition ${
+                        (paper.scrollLineCells ?? 5) === n
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
+      </div>
+
+      {/* Page Margins & Auto-Wrap inside Margins (Tablet Edge Ergonomics) */}
+      <div className="space-y-3 bg-stone-50 rounded-2xl p-3.5 border border-stone-200/70">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+            <Scan className="w-3.5 h-3.5 text-amber-600" /> 頁邊距與自動換行
+          </span>
+          {((paper.pageMarginTop ?? 0) > 0 ||
+            (paper.pageMarginBottom ?? 0) > 0 ||
+            (paper.pageMarginLeft ?? 0) > 0 ||
+            (paper.pageMarginRight ?? 0) > 0) && (
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...paper,
+                  pageMarginTop: 0,
+                  pageMarginBottom: 0,
+                  pageMarginLeft: 0,
+                  pageMarginRight: 0,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-[10px] font-semibold text-stone-600 hover:text-stone-900 transition"
+            >
+              <RotateCcw className="w-3 h-3" /> 重設
+            </button>
+          )}
+        </div>
+
+        <p className="text-[11px] text-stone-500 leading-relaxed">
+          平板邊緣不好書寫時，可往內推擠字格與臨摹字，避免貼邊落筆。
+        </p>
+
+        {/* Quick Margin Presets */}
+        <div className="grid grid-cols-4 gap-1.5">
+          {[
+            { label: '預設', t: 0, b: 0, l: 0, r: 0 },
+            { label: '舒適 32', t: 24, b: 24, l: 32, r: 32 },
+            { label: '平板 64', t: 40, b: 40, l: 64, r: 64 },
+            { label: '左右內縮', t: 20, b: 20, l: 96, r: 96 },
+          ].map((preset) => {
+            const active =
+              (paper.pageMarginTop ?? 0) === preset.t &&
+              (paper.pageMarginBottom ?? 0) === preset.b &&
+              (paper.pageMarginLeft ?? 0) === preset.l &&
+              (paper.pageMarginRight ?? 0) === preset.r;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...paper,
+                    pageMarginTop: preset.t,
+                    pageMarginBottom: preset.b,
+                    pageMarginLeft: preset.l,
+                    pageMarginRight: preset.r,
+                  })
+                }
+                className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold border transition ${
+                  active
+                    ? 'bg-stone-900 text-amber-50 border-stone-900'
+                    : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 4-Side Sliders: Top / Bottom / Left / Right */}
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+          {(
+            [
+              { key: 'pageMarginTop', label: '上頁邊' },
+              { key: 'pageMarginBottom', label: '下頁邊' },
+              { key: 'pageMarginLeft', label: '左頁邊' },
+              { key: 'pageMarginRight', label: '右頁邊' },
+            ] as const
+          ).map(({ key, label }) => {
+            const val = paper[key] ?? 0;
+            return (
+              <div key={key}>
+                <div className="flex justify-between text-[11px] mb-0.5">
+                  <span className="text-stone-600 font-medium">{label}</span>
+                  <span className="font-mono text-stone-500">{val} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  step={4}
+                  value={val}
+                  onChange={(e) =>
+                    onChange({ ...paper, [key]: Number(e.target.value) })
+                  }
+                  className="w-full accent-stone-900"
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Auto-Wrap inside Page Margins Toggle */}
+        <label className="flex items-start gap-2 pt-1.5 border-t border-stone-200/80 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={paper.autoWrapInMargins !== false}
+            onChange={(e) =>
+              onChange({ ...paper, autoWrapInMargins: e.target.checked })
+            }
+            className="mt-0.5 accent-amber-600"
+          />
+          <span className="text-[11px] text-stone-700 leading-snug">
+            <span className="font-semibold">頁邊範圍內依字體大小自動換行</span>
+            <span className="block text-[10px] text-stone-500 mt-0.5">
+              自動依頁邊寬高與字級折行（支援字格、無格、捲軸與自由文字區塊）
+            </span>
+          </span>
+        </label>
       </div>
 
       {/* Writing Direction & Progression Order */}
