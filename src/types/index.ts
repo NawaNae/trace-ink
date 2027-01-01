@@ -110,9 +110,9 @@ export interface PaperSettings {
 }
 
 export type WorkspaceMode = 'practice' | 'couplet' | 'card';
-export type CoupletLayout = 'diamond' | 'set';
+export type CoupletLayout = 'diamond' | 'strip' | 'set';
 export type CoupletPiece = 'right' | 'left' | 'top';
-export type CoupletSlot = 'diamond' | CoupletPiece;
+export type CoupletSlot = 'diamond' | 'strip' | CoupletPiece;
 
 export type CardKind = 'postcard' | 'greeting';
 export type CardSide = 'front' | 'back';
@@ -183,6 +183,8 @@ export interface CoupletSettings {
   verticalCharCount: number;
   /** Number of characters on horizontal banner (橫批), typically 4 or 5 */
   horizontalCharCount: number;
+  /** Number of characters on standalone vertical strip (四字春條), default 4 */
+  stripCharCount: number;
   /** Horizontal reading order for 橫批 ('rtl' traditional or 'ltr') */
   horizontalOrder: HorizontalOrder;
   /** Show subtle decorative gold inner frame border */
@@ -193,6 +195,8 @@ export interface CoupletSettings {
   showTrace: boolean;
   /** Text for 1-char diamond 斗方 */
   diamondText: string;
+  /** Text for standalone 4-char vertical strip (春條, e.g. 恭賀新喜) */
+  stripText: string;
   /** Text for 上聯 (right vertical strip) */
   rightText: string;
   /** Text for 下聯 (left vertical strip) */

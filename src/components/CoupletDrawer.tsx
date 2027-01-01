@@ -6,11 +6,13 @@ import {
   Frame,
   Grid3X3,
   Palette,
+  RectangleVertical,
   Sparkles,
 } from 'lucide-react';
 import {
   COUPLET_DIAMOND_PRESETS,
   COUPLET_SET_PRESETS,
+  COUPLET_STRIP_PRESETS,
   PAPER_MATERIALS,
   paperHasGoldFlakes,
 } from '../data/presets';
@@ -55,38 +57,49 @@ export const CoupletDrawer: React.FC<CoupletDrawerProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Layout Type: 45° Diamond vs 3-Piece Set */}
+      {/* Layout Type: 45° Diamond vs 4-Char Vertical Strip vs 3-Piece Set */}
       <div>
         <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider block mb-2">
           春聯版式
         </span>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={() => onChangeCouplet({ ...couplet, layout: 'diamond' })}
-            className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-semibold border transition ${
+            className={`flex items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-xs font-semibold border transition ${
               couplet.layout === 'diamond'
                 ? 'bg-red-700 text-amber-50 border-red-700 shadow-sm'
                 : 'bg-white text-stone-700 border-stone-200 hover:border-red-300'
             }`}
           >
-            <Diamond className="w-3.5 h-3.5" /> 45° 斗方單字
+            <Diamond className="w-3.5 h-3.5 shrink-0" /> 斗方單字
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeCouplet({ ...couplet, layout: 'strip' })}
+            className={`flex items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-xs font-semibold border transition ${
+              couplet.layout === 'strip'
+                ? 'bg-red-700 text-amber-50 border-red-700 shadow-sm'
+                : 'bg-white text-stone-700 border-stone-200 hover:border-red-300'
+            }`}
+          >
+            <RectangleVertical className="w-3.5 h-3.5 shrink-0" /> 四字直條
           </button>
           <button
             type="button"
             onClick={() => onChangeCouplet({ ...couplet, layout: 'set' })}
-            className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-semibold border transition ${
+            className={`flex items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-xs font-semibold border transition ${
               couplet.layout === 'set'
                 ? 'bg-red-700 text-amber-50 border-red-700 shadow-sm'
                 : 'bg-white text-stone-700 border-stone-200 hover:border-red-300'
             }`}
           >
-            <Columns3 className="w-3.5 h-3.5" /> 三件套春聯
+            <Columns3 className="w-3.5 h-3.5 shrink-0" /> 三件套
           </button>
         </div>
       </div>
 
-      {/* Diamond 1-char Settings */}
+      {/* Diamond 1-char / 4-char Strip / 3-Piece Set Settings */}
       {couplet.layout === 'diamond' ? (
         <div className="space-y-3 bg-red-50/40 rounded-2xl p-3.5 border border-red-200/70">
           <div className="flex items-center justify-between">
@@ -147,6 +160,68 @@ export const CoupletDrawer: React.FC<CoupletDrawerProps> = ({
                   }`}
                 >
                   {ch}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : couplet.layout === 'strip' ? (
+        /* Standalone 4-Char Vertical Strip (春條) Settings */
+        <div className="space-y-3 bg-red-50/40 rounded-2xl p-3.5 border border-red-200/70">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-red-900">
+              直條春條（寬短四字式）
+            </span>
+            <span className="text-[11px] font-medium text-stone-500">
+              {(strokeCounts.strip ?? 0) > 0 ? `${strokeCounts.strip} 筆` : '空白'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              maxLength={6}
+              value={couplet.stripText}
+              onChange={(e) => {
+                const val = e.target.value;
+                const len = Array.from(val.replace(/\s+/g, '')).length;
+                onChangeCouplet({
+                  ...couplet,
+                  stripText: val,
+                  stripCharCount: Math.max(2, Math.min(6, len || 4)),
+                });
+              }}
+              placeholder="恭賀新喜"
+              className="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-bold tracking-widest text-stone-800 focus:outline-none focus:ring-2 focus:ring-red-600/30"
+            />
+            <span className="text-[11px] text-stone-500 shrink-0">
+              {couplet.stripCharCount} 字
+            </span>
+          </div>
+
+          <div className="pt-1 border-t border-red-200/70">
+            <span className="text-[11px] text-stone-500 block mb-1.5">
+              常用四字春條範本
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {COUPLET_STRIP_PRESETS.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  onClick={() =>
+                    onChangeCouplet({
+                      ...couplet,
+                      stripText: phrase,
+                      stripCharCount: Array.from(phrase).length,
+                    })
+                  }
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition ${
+                    couplet.stripText === phrase
+                      ? 'bg-red-700 text-amber-50 border-red-700'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-red-400'
+                  }`}
+                >
+                  {phrase}
                 </button>
               ))}
             </div>

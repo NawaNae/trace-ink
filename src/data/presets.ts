@@ -484,17 +484,32 @@ export const DEFAULT_COUPLET: CoupletSettings = {
   diamondRotated: true,
   verticalCharCount: 7,
   horizontalCharCount: 4,
+  stripCharCount: 4,
   horizontalOrder: 'rtl',
   showBorder: true,
   showGuide: false,
   showTrace: true,
   diamondText: '福',
+  stripText: '恭賀新喜',
   rightText: '天增歲月人增壽',
   leftText: '春滿乾坤福滿門',
   topText: '迎春接福',
 };
 
 export const COUPLET_DIAMOND_PRESETS = ['福', '春', '滿', '吉', '旺', '壽', '祿', '喜'];
+
+export const COUPLET_STRIP_PRESETS = [
+  '恭賀新喜',
+  '招財進寶',
+  '大家恭喜',
+  '萬事如意',
+  '出入平安',
+  '五福臨門',
+  '開工大吉',
+  '身體健康',
+  '步步高升',
+  '年年有餘',
+];
 
 export interface CoupletSetPreset {
   name: string;

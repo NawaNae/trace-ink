@@ -147,6 +147,7 @@ const EMPTY_BUCKET: StrokeHistoryBucket = { strokes: [], undo: [], redo: [] };
 
 const createEmptyCoupletHistory = (): Record<CoupletSlot, StrokeHistoryBucket> => ({
   diamond: EMPTY_BUCKET,
+  strip: EMPTY_BUCKET,
   right: EMPTY_BUCKET,
   left: EMPTY_BUCKET,
   top: EMPTY_BUCKET,
@@ -255,7 +256,11 @@ export function App() {
   >({});
 
   const activeCoupletSlot: CoupletSlot =
-    couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+    couplet.layout === 'diamond'
+      ? 'diamond'
+      : couplet.layout === 'strip'
+        ? 'strip'
+        : couplet.activePiece;
 
   // Multi-page atomic stroke + per-page snapshot undo/redo history
   const [pageIndex, setPageIndex] = useState<number>(0);
@@ -855,6 +860,7 @@ export function App() {
   const coupletStrokes = useMemo<Record<CoupletSlot, StrokeRecord[]>>(
     () => ({
       diamond: coupletHistory.diamond.strokes,
+      strip: coupletHistory.strip.strokes,
       right: coupletHistory.right.strokes,
       left: coupletHistory.left.strokes,
       top: coupletHistory.top.strokes,
@@ -900,6 +906,7 @@ export function App() {
   );
   const hasAnyCoupletStrokes =
     coupletHistory.diamond.strokes.length > 0 ||
+    coupletHistory.strip.strokes.length > 0 ||
     coupletHistory.right.strokes.length > 0 ||
     coupletHistory.left.strokes.length > 0 ||
     coupletHistory.top.strokes.length > 0;
@@ -1198,7 +1205,7 @@ export function App() {
       if (!hasAnyCoupletStrokes) return;
       if (
         window.confirm(
-          '確定要清除整套春聯（上聯、下聯、橫批與斗方）的所有筆跡並重新開始嗎？此操作無法復原。'
+          '確定要清除整套春聯（上聯、下聯、橫批、春條與斗方）的所有筆跡並重新開始嗎？此操作無法復原。'
         )
       ) {
         setCoupletHistory(createEmptyCoupletHistory());
@@ -1433,23 +1440,29 @@ export function App() {
           gridName: isCoupletMode
             ? couplet.layout === 'diamond'
               ? '45° 斗方春聯'
-              : '三件套春聯'
+              : couplet.layout === 'strip'
+                ? '四字直條春聯'
+                : '三件套春聯'
             : isCardMode
               ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'} · ${cardShapeMeta?.label ?? card.shape}`
               : gridMeta?.label ?? paper.gridType,
           textSnippet: isCoupletMode
             ? couplet.layout === 'diamond'
               ? couplet.diamondText
-              : `${couplet.topText} · ${couplet.rightText}`
+              : couplet.layout === 'strip'
+                ? couplet.stripText
+                : `${couplet.topText} · ${couplet.rightText}`
             : isCardMode
               ? card.frontText || card.backText.slice(0, 24)
               : displayText.slice(0, 24),
           strokeCount: isCoupletMode
             ? couplet.layout === 'diamond'
               ? coupletStrokes.diamond.length
-              : coupletStrokes.right.length +
-                coupletStrokes.left.length +
-                coupletStrokes.top.length
+              : couplet.layout === 'strip'
+                ? coupletStrokes.strip.length
+                : coupletStrokes.right.length +
+                  coupletStrokes.left.length +
+                  coupletStrokes.top.length
             : isCardMode
               ? cardStrokes.front.length + cardStrokes.back.length
               : currentStrokes.length,
@@ -1599,7 +1612,9 @@ export function App() {
                 {isCoupletMode
                   ? couplet.layout === 'diamond'
                     ? '寫春聯 · 45° 斗方'
-                    : '寫春聯 · 三件套'
+                    : couplet.layout === 'strip'
+                      ? '寫春聯 · 四字直條'
+                      : '寫春聯 · 三件套'
                   : isCardMode
                     ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'} · ${
                         CARD_SHAPES.find((s) => s.id === card.shape)?.label ?? ''
@@ -1926,6 +1941,19 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() =>
+                    setCouplet((c) => ({ ...c, layout: 'strip' }))
+                  }
+                  className={`px-2 py-1 text-[11px] font-semibold transition ${
+                    couplet.layout === 'strip'
+                      ? 'bg-red-700 text-amber-50'
+                      : 'hover:bg-red-500/15'
+                  }`}
+                >
+                  四字直條
+                </button>
+                <button
+                  type="button"
                   onClick={() => setCouplet((c) => ({ ...c, layout: 'set' }))}
                   className={`px-2 py-1 text-[11px] font-semibold transition ${
                     couplet.layout === 'set'
@@ -1955,7 +1983,7 @@ export function App() {
                 >
                   {couplet.diamondRotated ? '45° 菱形' : '方正 0°'}
                 </button>
-              ) : (
+              ) : couplet.layout === 'set' ? (
                 <div
                   className={`flex items-center rounded-xl border overflow-hidden ${
                     effectiveDarkUi
@@ -1997,7 +2025,7 @@ export function App() {
                     );
                   })}
                 </div>
-              )}
+              ) : null}
 
               <button
                 type="button"
@@ -2454,6 +2482,7 @@ export function App() {
                     paper={paper}
                     strokeCounts={{
                       diamond: coupletStrokes.diamond.length,
+                      strip: coupletStrokes.strip.length,
                       right: coupletStrokes.right.length,
                       left: coupletStrokes.left.length,
                       top: coupletStrokes.top.length,
@@ -2778,7 +2807,9 @@ export function App() {
           isCoupletMode
             ? couplet.layout === 'diamond'
               ? `春聯斗方_${couplet.diamondText || '福'}`
-              : `新春春聯_${couplet.topText || '迎春接福'}`
+              : couplet.layout === 'strip'
+                ? `直條春聯_${couplet.stripText || '恭賀新喜'}`
+                : `新春春聯_${couplet.topText || '迎春接福'}`
             : isCardMode
               ? `${card.kind === 'postcard' ? '明信片' : '手寫卡片'}_${
                   card.frontText.trim().slice(0, 8) ||

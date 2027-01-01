@@ -349,7 +349,11 @@ export function renderCoupletExportCanvas(
 
   if (!isFullSet) {
     const slot: CoupletSlot =
-      couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+      couplet.layout === 'diamond'
+        ? 'diamond'
+        : couplet.layout === 'strip'
+          ? 'strip'
+          : couplet.activePiece;
     const width = Math.max(480, stageWidth);
     const height = Math.max(480, stageHeight);
     const scale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));

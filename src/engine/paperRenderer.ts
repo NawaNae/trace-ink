@@ -3,6 +3,7 @@ import { GRID_TYPES, PAPER_MATERIALS } from '../data/presets';
 import type {
   CoupletSettings,
   CoupletSheetRect,
+  CoupletSlot,
   PaperMaterial,
   PaperSettings,
   TraceSettings,
@@ -1353,6 +1354,30 @@ export function computeCoupletSheetRect(
     };
   }
 
+  if (couplet.layout === 'strip') {
+    // Standalone 4-character vertical strip (春條, e.g. 恭賀新喜): slightly wider & shorter than 7-char door strips
+    const chars = clamp(couplet.stripCharCount || 4, 2, 6);
+    const maxH = Math.max(240, height * 0.8);
+    const maxW = Math.max(150, Math.min(width * 0.58, 290));
+    const aspect = Math.max(1.85, chars * 0.68);
+    let sheetH = maxH;
+    let sheetW = sheetH / aspect;
+    if (sheetW > maxW) {
+      sheetW = maxW;
+      sheetH = Math.min(maxH, sheetW * aspect);
+    }
+    sheetW = Math.max(Math.min(width * 0.78, 156), sheetW);
+    return {
+      x: cx - sheetW * 0.5,
+      y: cy - sheetH * 0.5,
+      width: sheetW,
+      height: sheetH,
+      centerX: cx,
+      centerY: cy,
+      rotated: false,
+    };
+  }
+
   if (couplet.activePiece === 'top') {
     // Horizontal banner (橫批)
     const chars = clamp(couplet.horizontalCharCount || 4, 2, 7);
@@ -1445,7 +1470,7 @@ export function drawCoupletPaperSheet(
   paper: PaperSettings,
   trace: TraceSettings,
   options: {
-    pieceKind: 'diamond' | 'right' | 'left' | 'top';
+    pieceKind: CoupletSlot;
     charCount: number;
     horizontalOrder: 'ltr' | 'rtl';
     showBorder: boolean;
@@ -1578,7 +1603,10 @@ export function drawCoupletPaperSheet(
       ctx.lineTo(hw - padX, 0);
       ctx.stroke();
     } else {
-      const padY = Math.max(16, rect.height * 0.055);
+      const padY =
+        pieceKind === 'strip'
+          ? Math.max(20, rect.height * 0.062)
+          : Math.max(16, rect.height * 0.055);
       const cellH = (rect.height - padY * 2) / Math.max(1, charCount);
       for (let i = 1; i < charCount; i++) {
         const y = -hh + padY + i * cellH;
@@ -1626,10 +1654,15 @@ export function drawCoupletPaperSheet(
       }
     } else {
       const n = Math.max(1, Math.min(charCount, chars.length || charCount));
-      const padY = Math.max(18, rect.height * 0.055);
+      const padY =
+        pieceKind === 'strip'
+          ? Math.max(20, rect.height * 0.062)
+          : Math.max(18, rect.height * 0.055);
       const usableH = rect.height - padY * 2;
       const cellH = usableH / Math.max(1, charCount);
-      const fontSize = Math.round(Math.min(cellH * 0.78, rect.width * 0.68));
+      const fontSize = Math.round(
+        Math.min(cellH * 0.78, rect.width * (pieceKind === 'strip' ? 0.64 : 0.68))
+      );
       ctx.font = `${fontSize}px ${fontFamily}`;
       for (let i = 0; i < n; i++) {
         const y = rect.y + padY + (i + 0.5) * cellH;
@@ -1659,21 +1692,30 @@ export function renderCoupletComposite(
   }
 
   const rect = computeCoupletSheetRect(width, height, couplet);
-  const pieceKind = couplet.layout === 'diamond' ? 'diamond' : couplet.activePiece;
+  const pieceKind: CoupletSlot =
+    couplet.layout === 'diamond'
+      ? 'diamond'
+      : couplet.layout === 'strip'
+        ? 'strip'
+        : couplet.activePiece;
   const text =
     pieceKind === 'diamond'
       ? couplet.diamondText
-      : pieceKind === 'right'
-        ? couplet.rightText
-        : pieceKind === 'left'
-          ? couplet.leftText
-          : couplet.topText;
+      : pieceKind === 'strip'
+        ? couplet.stripText
+        : pieceKind === 'right'
+          ? couplet.rightText
+          : pieceKind === 'left'
+            ? couplet.leftText
+            : couplet.topText;
   const charCount =
     pieceKind === 'diamond'
       ? 1
-      : pieceKind === 'top'
-        ? couplet.horizontalCharCount
-        : couplet.verticalCharCount;
+      : pieceKind === 'strip'
+        ? couplet.stripCharCount
+        : pieceKind === 'top'
+          ? couplet.horizontalCharCount
+          : couplet.verticalCharCount;
 
   drawCoupletPaperSheet(ctx, rect, paper, trace, {
     pieceKind,
@@ -1697,11 +1739,13 @@ export function renderCoupletComposite(
       ? couplet.diamondRotated
         ? '斗方 · 45° 菱形單字春聯'
         : '斗方 · 方正單字春聯'
-      : pieceKind === 'right'
-        ? '上聯（右直條）'
-        : pieceKind === 'left'
-          ? '下聯（左直條）'
-          : '橫批（上橫條）';
+      : pieceKind === 'strip'
+        ? `春條 · ${charCount}字直條春聯`
+        : pieceKind === 'right'
+          ? '上聯（右直條）'
+          : pieceKind === 'left'
+            ? '下聯（左直條）'
+            : '橫批（上橫條）';
   ctx.fillText(label, width * 0.5, height - 10);
   ctx.restore();
 }
