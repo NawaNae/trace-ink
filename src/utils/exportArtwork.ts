@@ -12,6 +12,7 @@ import {
 import {
   computeCellGridLayout,
   computeCoupletSheetRect,
+  computeScrollGridMetrics,
   computeScrollTraceExtent,
   drawCoupletBackdrop,
   drawCoupletPaperSheet,
@@ -394,7 +395,7 @@ export function renderCompositeCanvas(
   scrollY = 0
 ): HTMLCanvasElement {
   const isScroll = paper.layoutMode === 'scroll';
-  if (isScroll && options.fullScrollExport) {
+  if (isScroll && options.fullScrollExport !== false) {
     return renderFullScrollCompositeCanvas(
       width,
       height,
@@ -402,13 +403,15 @@ export function renderCompositeCanvas(
       trace,
       displayText,
       strokes,
-      options
+      options,
+      scrollX,
+      scrollY
     );
   }
 
   const isTransparent = Boolean(options.transparentBackground);
   const cropMode = options.cropMode ?? 'paper';
-  const smartCrop = options.smartCrop ?? true;
+  const smartCrop = cropMode !== 'full' && (options.smartCrop ?? true);
 
   // Determine optional logical crop rect for opaque paper mode (or paper-grid framing)
   let cropX = 0;
@@ -514,7 +517,7 @@ export function renderCompositeCanvas(
   ctx.drawImage(inkCanvas, 0, 0);
 
   let finalCanvas = canvas;
-  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+  if (isTransparent && smartCrop) {
     finalCanvas = smartTrimTransparentCanvas(canvas, scale, cropMode === 'paper').canvas;
   }
 
@@ -533,8 +536,12 @@ function renderFullScrollCompositeCanvas(
   trace: TraceSettings,
   displayText: string,
   strokes: StrokeRecord[],
-  options: ExportOptions
+  options: ExportOptions,
+  scrollX = 0,
+  scrollY = 0
 ): HTMLCanvasElement {
+  const cropMode = options.cropMode ?? 'paper';
+  const smartCrop = cropMode !== 'full' && (options.smartCrop ?? true);
   const scrollAxis: 'x' | 'y' = paper.direction === 'horizontal' ? 'y' : 'x';
   const growSign: 1 | -1 =
     paper.direction === 'horizontal'
@@ -549,33 +556,63 @@ function renderFullScrollCompositeCanvas(
       : 0;
 
   let strokeExtent = 0;
+  let minStrokeOpposite = 0;
   for (let s = 0; s < strokes.length; s++) {
     const stroke = strokes[s];
+    if (stroke.brush.type === 'eraser') continue;
     const pad = Math.max(28, stroke.brush.size * 1.5);
     const pts = stroke.points;
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
-      const dist =
-        scrollAxis === 'y'
-          ? p.y + pad
-          : growSign === 1
-            ? p.x + pad
-            : stageWidth - p.x + pad;
-      if (dist > strokeExtent) strokeExtent = dist;
+      if (scrollAxis === 'y') {
+        const dist = p.y + pad;
+        if (dist > strokeExtent) strokeExtent = dist;
+        if (p.y - pad < minStrokeOpposite) minStrokeOpposite = p.y - pad;
+      } else if (growSign === 1) {
+        const dist = p.x + pad;
+        if (dist > strokeExtent) strokeExtent = dist;
+        if (p.x - pad < minStrokeOpposite) minStrokeOpposite = p.x - pad;
+      } else {
+        const dist = stageWidth - p.x + pad;
+        if (dist > strokeExtent) strokeExtent = dist;
+        if (stageWidth - (p.x + pad) < minStrokeOpposite) {
+          minStrokeOpposite = stageWidth - (p.x + pad);
+        }
+      }
     }
   }
 
   const baseSpan = scrollAxis === 'y' ? stageHeight : stageWidth;
-  const fullSpan = Math.max(
-    baseSpan,
-    Math.ceil(Math.max(traceExtent, strokeExtent + 36))
-  );
+  const currentScrollMag =
+    scrollAxis === 'y'
+      ? Math.max(0, scrollY)
+      : growSign === 1
+        ? Math.max(0, scrollX)
+        : Math.max(0, -scrollX);
+  const scrollExtent = cropMode === 'full' ? currentScrollMag + baseSpan : 0;
+
+  const extraOpposite = Math.ceil(Math.max(0, -minStrokeOpposite));
+  const fullSpan =
+    Math.max(
+      baseSpan,
+      Math.ceil(
+        Math.max(
+          traceExtent,
+          strokeExtent > 0 ? strokeExtent + 36 : 0,
+          scrollExtent
+        )
+      )
+    ) + extraOpposite;
 
   const exportW = scrollAxis === 'y' ? stageWidth : fullSpan;
   const exportH = scrollAxis === 'y' ? fullSpan : stageHeight;
   const startScrollX =
-    scrollAxis === 'x' && growSign === -1 ? stageWidth - exportW : 0;
-  const startScrollY = 0;
+    scrollAxis === 'x'
+      ? growSign === -1
+        ? stageWidth + extraOpposite - exportW
+        : -extraOpposite
+      : 0;
+  const startScrollY = scrollAxis === 'y' ? -extraOpposite : 0;
 
   const scale = computeSafeExportScale(exportW, exportH, options.outputScale);
   const canvas = document.createElement('canvas');
@@ -601,7 +638,7 @@ function renderFullScrollCompositeCanvas(
           includeTrace: options.includeTrace,
           pageIndex: 0,
           scrollX: 0,
-          scrollY: offsetY,
+          scrollY: startScrollY + offsetY,
         });
         ctx.restore();
       }
@@ -637,11 +674,82 @@ function renderFullScrollCompositeCanvas(
   });
   ctx.drawImage(inkCanvas, 0, 0, exportW, exportH);
 
-  const cropMode = options.cropMode ?? 'paper';
-  const smartCrop = options.smartCrop ?? true;
   let finalCanvas = canvas;
-  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+  if (isTransparent && smartCrop) {
     finalCanvas = smartTrimTransparentCanvas(canvas, scale, cropMode === 'paper').canvas;
+  } else if (!isTransparent && smartCrop && !options.includeTrace) {
+    const strokeBox = computeStrokesBounds(strokes, startScrollX, startScrollY);
+    if (strokeBox) {
+      const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
+      const isCellGrid = Boolean(gridMeta?.isCellGrid);
+      let target: PixelBounds;
+
+      if (options.includeGrid && isCellGrid) {
+        const m = computeScrollGridMetrics(stageWidth, stageHeight, paper);
+        const gridPad = 20;
+        if (m.axis === 'y') {
+          const cMin = clamp(Math.floor((strokeBox.minX - m.padX) / m.stepX), 0, m.lineCells - 1);
+          const cMax = clamp(Math.floor((strokeBox.maxX - m.padX) / m.stepX), 0, m.lineCells - 1);
+          const rMin = Math.max(0, Math.floor((strokeBox.minY + startScrollY - m.padY) / m.stepY));
+          const rMax = Math.max(rMin, Math.floor((strokeBox.maxY + startScrollY - m.padY) / m.stepY));
+          target = {
+            minX: Math.min(m.padX + cMin * m.stepX - gridPad, strokeBox.minX - 14),
+            minY: Math.min(m.padY + rMin * m.stepY - startScrollY - gridPad, strokeBox.minY - 14),
+            maxX: Math.max(m.padX + cMax * m.stepX + m.cellSize + gridPad, strokeBox.maxX + 14),
+            maxY: Math.max(m.padY + rMax * m.stepY + m.cellSize - startScrollY + gridPad, strokeBox.maxY + 14),
+          };
+        } else {
+          const originX = m.growSign === 1 ? m.padX : stageWidth - m.padRight - m.cellSize;
+          const docMinX = strokeBox.minX + startScrollX;
+          const docMaxX = strokeBox.maxX + startScrollX;
+          let snapMinDocX: number;
+          let snapMaxDocX: number;
+          if (m.growSign === 1) {
+            const cMin = Math.max(0, Math.floor((docMinX - originX) / m.stepX));
+            const cMax = Math.max(cMin, Math.floor((docMaxX - originX) / m.stepX));
+            snapMinDocX = originX + cMin * m.stepX;
+            snapMaxDocX = originX + cMax * m.stepX + m.cellSize;
+          } else {
+            const cRight = Math.max(0, Math.floor((originX + m.cellSize - docMaxX) / m.stepX));
+            const cLeft = Math.max(cRight, Math.floor((originX + m.cellSize - docMinX) / m.stepX));
+            snapMinDocX = originX - cLeft * m.stepX;
+            snapMaxDocX = originX - cRight * m.stepX + m.cellSize;
+          }
+          const rMin = clamp(Math.floor((strokeBox.minY - m.padY) / m.stepY), 0, m.lineCells - 1);
+          const rMax = clamp(Math.floor((strokeBox.maxY - m.padY) / m.stepY), 0, m.lineCells - 1);
+          target = {
+            minX: Math.min(snapMinDocX - startScrollX - gridPad, strokeBox.minX - 14),
+            minY: Math.min(m.padY + rMin * m.stepY - gridPad, strokeBox.minY - 14),
+            maxX: Math.max(snapMaxDocX - startScrollX + gridPad, strokeBox.maxX + 14),
+            maxY: Math.max(m.padY + rMax * m.stepY + m.cellSize + gridPad, strokeBox.maxY + 14),
+          };
+        }
+      } else {
+        const sbW = strokeBox.maxX - strokeBox.minX;
+        const sbH = strokeBox.maxY - strokeBox.minY;
+        const pad = Math.round(clamp(Math.min(sbW, sbH) * 0.14, 36, 76));
+        target = {
+          minX: strokeBox.minX - pad,
+          minY: strokeBox.minY - pad,
+          maxX: strokeBox.maxX + pad,
+          maxY: strokeBox.maxY + pad,
+        };
+      }
+
+      const x0 = Math.max(0, Math.floor(target.minX));
+      const y0 = Math.max(0, Math.floor(target.minY));
+      const x1 = Math.min(exportW, Math.ceil(target.maxX));
+      const y1 = Math.min(exportH, Math.ceil(target.maxY));
+      const tw = x1 - x0;
+      const th = y1 - y0;
+      if (tw >= 80 && th >= 80 && tw * th < exportW * exportH * 0.94) {
+        const sx = clamp(Math.round(x0 * scale), 0, Math.max(0, canvas.width - 1));
+        const sy = clamp(Math.round(y0 * scale), 0, Math.max(0, canvas.height - 1));
+        const sw = clamp(Math.round(tw * scale), 1, canvas.width - sx);
+        const sh = clamp(Math.round(th * scale), 1, canvas.height - sy);
+        finalCanvas = cropCanvasSlice(canvas, sx, sy, sw, sh);
+      }
+    }
   }
 
   applySealToCanvas(finalCanvas, scale, options);
@@ -719,7 +827,7 @@ export function renderCoupletExportCanvas(
     couplet.layout === 'set' && options.coupletExportFullSet !== false;
   const isTransparent = Boolean(options.transparentBackground);
   const cropMode = options.cropMode ?? 'paper';
-  const smartCrop = options.smartCrop ?? true;
+  const smartCrop = cropMode !== 'full' && (options.smartCrop ?? true);
 
   if (!isFullSet) {
     const slot: CoupletSlot =
@@ -828,10 +936,10 @@ export function renderCoupletExportCanvas(
   // Full 3-piece traditional Spring Couplet showcase (橫批 + 上聯 + 下聯)
   const baseW = 1080;
   const baseH = 1360;
-  const logicalCropX = cropMode === 'paper' && !isTransparent ? 96 : 0;
-  const logicalCropY = cropMode === 'paper' && !isTransparent ? 38 : 0;
-  const logicalW = cropMode === 'paper' && !isTransparent ? baseW - 192 : baseW;
-  const logicalH = cropMode === 'paper' && !isTransparent ? baseH - 86 : baseH;
+  const logicalCropX = cropMode === 'paper' ? 96 : 0;
+  const logicalCropY = cropMode === 'paper' ? 38 : 0;
+  const logicalW = cropMode === 'paper' ? baseW - 192 : baseW;
+  const logicalH = cropMode === 'paper' ? baseH - 86 : baseH;
   const setScale = computeSafeExportScale(
     logicalW,
     logicalH,
@@ -979,7 +1087,7 @@ export function renderCoupletExportCanvas(
   }
 
   let finalCanvas = canvas;
-  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+  if (isTransparent && smartCrop) {
     finalCanvas = smartTrimTransparentCanvas(canvas, setScale, cropMode === 'paper').canvas;
   }
 
@@ -1066,7 +1174,7 @@ export function renderCardExportCanvas(
   const mode = options.cardExportMode ?? 'both';
   const isTransparent = Boolean(options.transparentBackground);
   const cropMode = options.cropMode ?? 'paper';
-  const smartCrop = options.smartCrop ?? true;
+  const smartCrop = cropMode !== 'full' && (options.smartCrop ?? true);
   const cardScale = clamp((options.outputScale ?? 2) / 2, 0.5, 1.75);
 
   const drawSideIntoRect = (
@@ -1142,7 +1250,7 @@ export function renderCardExportCanvas(
     drawSideIntoRect(ctx, targetRect, mode);
 
     let finalCanvas = canvas;
-    if (isTransparent && (smartCrop || cropMode === 'paper')) {
+    if (isTransparent && smartCrop) {
       finalCanvas = smartTrimTransparentCanvas(canvas, safeScale, cropMode === 'paper').canvas;
     }
 
@@ -1222,7 +1330,7 @@ export function renderCardExportCanvas(
   }
 
   let finalCanvas = canvas;
-  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+  if (isTransparent && smartCrop) {
     finalCanvas = smartTrimTransparentCanvas(canvas, safeScale, cropMode === 'paper').canvas;
   }
 

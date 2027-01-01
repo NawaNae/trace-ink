@@ -169,7 +169,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
         cropMode: prev.cropMode ?? 'paper',
         smartCrop: prev.smartCrop ?? true,
         outputScale: prev.outputScale ?? 2,
-        fullScrollExport: isScrollMode ? (prev.fullScrollExport ?? true) : false,
+        fullScrollExport: prev.fullScrollExport ?? true,
         coupletExportFullSet: true,
         cardExportMode: prev.cardExportMode ?? 'both',
       }));
@@ -552,14 +552,28 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                       {(
                         [
                           { id: 'paper', label: '僅紙張 / 作品' },
-                          { id: 'full', label: '完整畫面' },
+                          {
+                            id: 'full',
+                            label:
+                              isScrollMode && !isCoupletMode && !isCardMode
+                                ? '完整整頁'
+                                : '完整畫面',
+                          },
                         ] as { id: ExportCropMode; label: string }[]
                       ).map((m) => (
                         <button
                           key={m.id}
                           type="button"
                           onClick={() =>
-                            setOptions({ ...options, cropMode: m.id })
+                            setOptions((prev) => ({
+                              ...prev,
+                              cropMode: m.id,
+                              smartCrop: m.id === 'full' ? false : prev.smartCrop,
+                              fullScrollExport:
+                                m.id === 'full' && isScrollMode
+                                  ? true
+                                  : prev.fullScrollExport,
+                            }))
                           }
                           className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition ${
                             (options.cropMode ?? 'paper') === m.id
@@ -614,17 +628,25 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     背景透明（PNG 去背）
                   </label>
                   <label
-                    className="flex items-center gap-1.5 cursor-pointer bg-emerald-50 text-emerald-950 px-2.5 py-1.5 rounded-xl border border-emerald-300/80 font-semibold"
-                    title="自動判斷四周空白是否過多，智慧裁減多餘留白"
+                    className={`flex items-center gap-1.5 cursor-pointer px-2.5 py-1.5 rounded-xl border font-semibold transition ${
+                      (options.cropMode ?? 'paper') === 'full'
+                        ? 'bg-stone-100 text-stone-500 border-stone-200'
+                        : 'bg-emerald-50 text-emerald-950 border-emerald-300/80'
+                    }`}
+                    title="自動判斷四周空白是否過多，智慧裁減多餘留白（完整頁面模式不裁切）"
                   >
                     <input
                       type="checkbox"
-                      checked={options.smartCrop !== false}
+                      checked={
+                        (options.cropMode ?? 'paper') !== 'full' &&
+                        options.smartCrop !== false
+                      }
                       onChange={(e) =>
-                        setOptions({
-                          ...options,
+                        setOptions((prev) => ({
+                          ...prev,
                           smartCrop: e.target.checked,
-                        })
+                          cropMode: e.target.checked ? 'paper' : prev.cropMode,
+                        }))
                       }
                       className="accent-emerald-600"
                     />
@@ -632,19 +654,22 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                     智慧裁切多餘空白
                   </label>
                   {isScrollMode && !isCoupletMode && !isCardMode && (
-                    <label className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-2.5 py-1.5 rounded-xl border border-sky-200 font-semibold">
+                    <label
+                      className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-2.5 py-1.5 rounded-xl border border-sky-200 font-semibold"
+                      title="勾選輸出整個無限長度的捲軸作品；取消則僅擷取目前捲動畫面"
+                    >
                       <input
                         type="checkbox"
                         checked={options.fullScrollExport !== false}
                         onChange={(e) =>
-                          setOptions({
-                            ...options,
+                          setOptions((prev) => ({
+                            ...prev,
                             fullScrollExport: e.target.checked,
-                          })
+                          }))
                         }
                         className="accent-sky-600"
                       />
-                      無限捲軸整頁截圖
+                      無限捲軸整頁輸出
                     </label>
                   )}
                   {isCoupletSet && (
