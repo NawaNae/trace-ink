@@ -342,13 +342,31 @@ export interface ArtworkItem {
   };
 }
 
+export type ExportCropMode = 'paper' | 'full';
+export type SealPosition = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+export type SealStyle = 'solid' | 'outline' | 'circle';
+
 export interface ExportOptions {
   includeGrid: boolean;
   includeTrace: boolean;
   includeSeal: boolean;
   sealText: string;
+  /** Seal font ID from OPEN_SOURCE_FONTS or customFonts (default: 'noto-serif-tc') */
+  sealFontId?: string;
+  /** Seal corner position (default: 'bottom-left') */
+  sealPosition?: SealPosition;
+  /** Seal size multiplier (0.6 - 1.6, default: 1.0) */
+  sealScale?: number;
+  /** Seal visual style: solid (白文紅底), outline (朱文紅框), circle (圓印) */
+  sealStyle?: SealStyle;
   /** Export with transparent background (default: true) */
   transparentBackground?: boolean;
+  /** Export framing: 'paper' (paper/sheet bounds only) vs 'full' (entire viewport) */
+  cropMode?: ExportCropMode;
+  /** Automatically trim excessive empty whitespace around content */
+  smartCrop?: boolean;
+  /** Output resolution scale multiplier (1, 1.5, 2, 3; default: 2) */
+  outputScale?: number;
   /** In infinite scroll mode, export the full scroll extent instead of only the visible viewport */
   fullScrollExport?: boolean;
   /** In couplet set mode, export the full 3-piece assembled door view vs only active strip */

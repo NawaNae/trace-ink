@@ -1,15 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookmarkCheck,
+  Crop,
   Download,
   Image as ImageIcon,
+  Maximize2,
   RotateCw,
   Share2,
+  Sparkles,
   Stamp,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ArtworkItem, CardExportMode, ExportOptions } from '../types';
+import { getFontOptionById, OPEN_SOURCE_FONTS } from '../data/fonts';
+import type {
+  ArtworkItem,
+  CardExportMode,
+  CustomFontRecord,
+  ExportCropMode,
+  ExportOptions,
+  SealPosition,
+  SealStyle,
+} from '../types';
 import { downloadDataUrl, shareArtworkImage } from '../utils/exportArtwork';
 
 interface GalleryShareModalProps {
@@ -20,6 +32,7 @@ interface GalleryShareModalProps {
   isCardMode?: boolean;
   isPostcard?: boolean;
   isScrollMode?: boolean;
+  customFonts?: CustomFontRecord[];
   onClose: () => void;
   artworks: ArtworkItem[];
   defaultTitle: string;
@@ -28,6 +41,26 @@ interface GalleryShareModalProps {
   onDeleteArtwork: (id: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
+
+const OUTPUT_SCALE_PRESETS: { value: number; label: string }[] = [
+  { value: 1, label: '精巧 1×' },
+  { value: 1.5, label: '標準 1.5×' },
+  { value: 2, label: '高清 2×' },
+  { value: 3, label: '印刷 3×' },
+];
+
+const SEAL_POSITIONS: { id: SealPosition; label: string }[] = [
+  { id: 'bottom-left', label: '左下' },
+  { id: 'bottom-right', label: '右下' },
+  { id: 'top-left', label: '左上' },
+  { id: 'top-right', label: '右上' },
+];
+
+const SEAL_STYLES: { id: SealStyle; label: string }[] = [
+  { id: 'solid', label: '白文紅底' },
+  { id: 'outline', label: '朱文紅框' },
+  { id: 'circle', label: '圓形朱印' },
+];
 
 const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundColor: '#f5f5f4',
@@ -45,6 +78,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
   isCardMode = false,
   isPostcard = false,
   isScrollMode = false,
+  customFonts = [],
   onClose,
   artworks,
   defaultTitle,
@@ -60,12 +94,21 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     includeTrace: false,
     includeSeal: !isCardMode,
     sealText: '墨跡',
+    sealFontId: 'noto-serif-tc',
+    sealPosition: 'bottom-left',
+    sealScale: 1.0,
+    sealStyle: 'solid',
     transparentBackground: true,
+    cropMode: 'paper',
+    smartCrop: true,
+    outputScale: 2,
     fullScrollExport: true,
     coupletExportFullSet: true,
     cardExportMode: 'both',
   });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewDims, setPreviewDims] = useState<{ w: number; h: number } | null>(null);
+  const [fontRevision, setFontRevision] = useState(0);
   const [flipPreviewMode, setFlipPreviewMode] = useState(false);
   const [isFlipped, setIsFlipped] = useState(false);
   const [flipSides, setFlipSides] = useState<{ front: string | null; back: string | null }>({
@@ -90,7 +133,14 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
         ...prev,
         includeGrid: isCoupletMode || isCardMode ? false : prev.includeGrid,
         includeSeal: isCardMode ? false : prev.includeSeal,
+        sealFontId: prev.sealFontId ?? 'noto-serif-tc',
+        sealPosition: prev.sealPosition ?? 'bottom-left',
+        sealScale: prev.sealScale ?? 1.0,
+        sealStyle: prev.sealStyle ?? 'solid',
         transparentBackground: prev.transparentBackground ?? true,
+        cropMode: prev.cropMode ?? 'paper',
+        smartCrop: prev.smartCrop ?? true,
+        outputScale: prev.outputScale ?? 2,
         fullScrollExport: isScrollMode ? (prev.fullScrollExport ?? true) : false,
         coupletExportFullSet: true,
         cardExportMode: prev.cardExportMode ?? 'both',
@@ -98,8 +148,26 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
     }
   }, [open, initialTab, defaultTitle, isCoupletMode, isCardMode, isPostcard, isScrollMode]);
 
+  // Ensure the selected seal font glyphs are loaded before rendering preview
+  useEffect(() => {
+    if (!open || !options.includeSeal || !options.sealFontId || !document.fonts?.load) return;
+    const opt = getFontOptionById(options.sealFontId);
+    if (!opt) return;
+    let cancelled = false;
+    document.fonts
+      .load(`700 40px ${opt.cssFamily}`, options.sealText || '墨跡')
+      .then(() => {
+        if (!cancelled) setFontRevision((v) => v + 1);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, options.includeSeal, options.sealFontId, options.sealText]);
+
   useEffect(() => {
     if (!open || tab !== 'share') return;
+    void fontRevision;
     const url = onGeneratePreview(options);
     setPreviewUrl(url);
     if (isCardMode && flipPreviewMode) {
@@ -108,7 +176,7 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
         back: onGeneratePreview({ ...options, cardExportMode: 'back' }),
       });
     }
-  }, [open, tab, options, isCardMode, flipPreviewMode, onGeneratePreview]);
+  }, [open, tab, options, isCardMode, flipPreviewMode, fontRevision, onGeneratePreview]);
 
   if (!open) return null;
 
@@ -287,11 +355,27 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                       </span>
                     </button>
                   ) : previewUrl ? (
-                    <img
-                      src={previewUrl}
-                      alt="作品預覽"
-                      className="max-h-[38dvh] w-auto object-contain"
-                    />
+                    <>
+                      <img
+                        src={previewUrl}
+                        alt="作品預覽"
+                        onLoad={(e) => {
+                          const img = e.currentTarget;
+                          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                            setPreviewDims({
+                              w: img.naturalWidth,
+                              h: img.naturalHeight,
+                            });
+                          }
+                        }}
+                        className="max-h-[38dvh] w-auto object-contain"
+                      />
+                      {previewDims && (
+                        <span className="pointer-events-none absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-stone-900/75 text-amber-100 text-[10px] font-mono backdrop-blur-xs">
+                          {previewDims.w} × {previewDims.h} px
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <div className="py-16 text-xs text-stone-400">
                       產生預覽中...
@@ -300,117 +384,296 @@ export const GalleryShareModal: React.FC<GalleryShareModalProps> = ({
                 </div>
               </div>
 
-              {/* Title & Options */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">
-                    作品名稱
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-900/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1 flex items-center gap-1">
-                    <Stamp className="w-3.5 h-3.5 text-red-700" /> 落款印章文字（1–4字）
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={4}
-                    value={options.sealText}
-                    disabled={!options.includeSeal}
-                    onChange={(e) =>
-                      setOptions({ ...options, sealText: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-800 disabled:opacity-45 focus:outline-none focus:ring-2 focus:ring-stone-900/20"
-                  />
-                </div>
+              {/* Title */}
+              <div>
+                <label className="block text-xs font-semibold text-stone-600 mb-1">
+                  作品名稱
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-900/20"
+                />
               </div>
 
-              <div className="flex flex-wrap gap-2.5 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer bg-amber-50 text-amber-950 px-3 py-2 rounded-xl border border-amber-300/80 font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={options.transparentBackground !== false}
-                    onChange={(e) =>
-                      setOptions({
-                        ...options,
-                        transparentBackground: e.target.checked,
-                      })
-                    }
-                    className="accent-amber-600"
-                  />
-                  背景透明（PNG 去背）
-                </label>
-                {isScrollMode && !isCoupletMode && !isCardMode && (
-                  <label className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-3 py-2 rounded-xl border border-sky-200 font-semibold">
+              {/* Export Framing & Output Size */}
+              <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-3 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="text-[11px] font-semibold text-stone-600 mb-1 flex items-center gap-1">
+                      <Crop className="w-3.5 h-3.5 text-amber-700" /> 輸出範圍
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 bg-white p-0.5 rounded-xl border border-stone-200">
+                      {(
+                        [
+                          { id: 'paper', label: '僅紙張 / 作品' },
+                          { id: 'full', label: '完整畫面' },
+                        ] as { id: ExportCropMode; label: string }[]
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setOptions({ ...options, cropMode: m.id })
+                          }
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition ${
+                            (options.cropMode ?? 'paper') === m.id
+                              ? 'bg-stone-900 text-amber-50 shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[11px] font-semibold text-stone-600 mb-1 flex items-center gap-1">
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-700" /> 輸出大小
+                    </span>
+                    <div className="grid grid-cols-4 gap-1 bg-white p-0.5 rounded-xl border border-stone-200">
+                      {OUTPUT_SCALE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() =>
+                            setOptions({ ...options, outputScale: preset.value })
+                          }
+                          className={`py-1.5 px-1 rounded-lg text-[10px] font-semibold transition ${
+                            (options.outputScale ?? 2) === preset.value
+                              ? 'bg-amber-600 text-white shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-amber-50 text-amber-950 px-2.5 py-1.5 rounded-xl border border-amber-300/80 font-semibold">
                     <input
                       type="checkbox"
-                      checked={options.fullScrollExport !== false}
+                      checked={options.transparentBackground !== false}
                       onChange={(e) =>
                         setOptions({
                           ...options,
-                          fullScrollExport: e.target.checked,
+                          transparentBackground: e.target.checked,
                         })
                       }
-                      className="accent-sky-600"
+                      className="accent-amber-600"
                     />
-                    無限捲軸整頁截圖（完整長卷）
+                    背景透明（PNG 去背）
                   </label>
-                )}
-                {isCoupletSet && (
-                  <label className="flex items-center gap-1.5 cursor-pointer bg-red-50 text-red-900 px-3 py-2 rounded-xl border border-red-200 font-semibold">
+                  <label
+                    className="flex items-center gap-1.5 cursor-pointer bg-emerald-50 text-emerald-950 px-2.5 py-1.5 rounded-xl border border-emerald-300/80 font-semibold"
+                    title="自動判斷四周空白是否過多，智慧裁減多餘留白"
+                  >
                     <input
                       type="checkbox"
-                      checked={options.coupletExportFullSet !== false}
+                      checked={options.smartCrop !== false}
                       onChange={(e) =>
                         setOptions({
                           ...options,
-                          coupletExportFullSet: e.target.checked,
+                          smartCrop: e.target.checked,
                         })
+                      }
+                      className="accent-emerald-600"
+                    />
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+                    智慧裁切多餘空白
+                  </label>
+                  {isScrollMode && !isCoupletMode && !isCardMode && (
+                    <label className="flex items-center gap-1.5 cursor-pointer bg-sky-50 text-sky-950 px-2.5 py-1.5 rounded-xl border border-sky-200 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={options.fullScrollExport !== false}
+                        onChange={(e) =>
+                          setOptions({
+                            ...options,
+                            fullScrollExport: e.target.checked,
+                          })
+                        }
+                        className="accent-sky-600"
+                      />
+                      無限捲軸整頁截圖
+                    </label>
+                  )}
+                  {isCoupletSet && (
+                    <label className="flex items-center gap-1.5 cursor-pointer bg-red-50 text-red-900 px-2.5 py-1.5 rounded-xl border border-red-200 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={options.coupletExportFullSet !== false}
+                        onChange={(e) =>
+                          setOptions({
+                            ...options,
+                            coupletExportFullSet: e.target.checked,
+                          })
+                        }
+                        className="accent-red-700"
+                      />
+                      合成完整三件套
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-white text-stone-700 px-2.5 py-1.5 rounded-xl border border-stone-200 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={options.includeGrid}
+                      onChange={(e) =>
+                        setOptions({ ...options, includeGrid: e.target.checked })
+                      }
+                      className="accent-stone-900"
+                    />
+                    {isCoupletMode || isCardMode ? '保留輔助線' : '保留格線'}
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-white text-stone-700 px-2.5 py-1.5 rounded-xl border border-stone-200 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={options.includeTrace}
+                      onChange={(e) =>
+                        setOptions({ ...options, includeTrace: e.target.checked })
+                      }
+                      className="accent-stone-900"
+                    />
+                    保留臨摹底字
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-red-50/70 text-red-900 px-2.5 py-1.5 rounded-xl border border-red-200/80 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={options.includeSeal}
+                      onChange={(e) =>
+                        setOptions({ ...options, includeSeal: e.target.checked })
                       }
                       className="accent-red-700"
                     />
-                    合成完整三件套（橫批＋上聯＋下聯）
+                    <Stamp className="w-3.5 h-3.5 text-red-700" />
+                    加蓋朱砂落款印
                   </label>
-                )}
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={options.includeGrid}
-                    onChange={(e) =>
-                      setOptions({ ...options, includeGrid: e.target.checked })
-                    }
-                    className="accent-stone-900"
-                  />
-                  {isCoupletMode || isCardMode ? '保留輔助線' : '保留格線'}
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={options.includeTrace}
-                    onChange={(e) =>
-                      setOptions({ ...options, includeTrace: e.target.checked })
-                    }
-                    className="accent-stone-900"
-                  />
-                  保留臨摹底字
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer bg-stone-50 text-stone-700 px-3 py-2 rounded-xl border border-stone-200 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={options.includeSeal}
-                    onChange={(e) =>
-                      setOptions({ ...options, includeSeal: e.target.checked })
-                    }
-                    className="accent-red-700"
-                  />
-                  加蓋朱砂落款印
-                </label>
+                </div>
               </div>
+
+              {/* Seal Customization (visible when includeSeal is ON) */}
+              {options.includeSeal && (
+                <div className="rounded-2xl border border-red-200/80 bg-red-50/40 p-3 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-red-950 mb-1">
+                        落款文字（1–4字）
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={options.sealText}
+                        onChange={(e) =>
+                          setOptions({ ...options, sealText: e.target.value })
+                        }
+                        placeholder="墨跡"
+                        className="w-full rounded-xl border border-red-200 bg-white px-3 py-1.5 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-red-600/25"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-red-950 mb-1">
+                        落款字形
+                      </label>
+                      <select
+                        value={options.sealFontId ?? 'noto-serif-tc'}
+                        onChange={(e) =>
+                          setOptions({ ...options, sealFontId: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-red-600/25"
+                      >
+                        {OPEN_SOURCE_FONTS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                        {customFonts.map((cf) => (
+                          <option key={cf.id} value={cf.id}>
+                            {cf.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <span className="block text-[11px] font-semibold text-red-950 mb-1">
+                        印章樣式
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 bg-white p-0.5 rounded-xl border border-red-200/80">
+                        {SEAL_STYLES.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() =>
+                              setOptions({ ...options, sealStyle: st.id })
+                            }
+                            className={`py-1 px-1.5 rounded-lg text-[11px] font-semibold transition ${
+                              (options.sealStyle ?? 'solid') === st.id
+                                ? 'bg-red-700 text-white shadow-xs'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-semibold text-red-950 mb-1">
+                        落款位置
+                      </span>
+                      <div className="grid grid-cols-4 gap-1 bg-white p-0.5 rounded-xl border border-red-200/80">
+                        {SEAL_POSITIONS.map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            onClick={() =>
+                              setOptions({ ...options, sealPosition: pos.id })
+                            }
+                            className={`py-1 px-1 rounded-lg text-[11px] font-semibold transition ${
+                              (options.sealPosition ?? 'bottom-left') === pos.id
+                                ? 'bg-red-700 text-white shadow-xs'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] font-semibold text-red-950 shrink-0">
+                      印章大小
+                    </span>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={options.sealScale ?? 1.0}
+                      onChange={(e) =>
+                        setOptions({
+                          ...options,
+                          sealScale: Number(e.target.value),
+                        })
+                      }
+                      className="flex-1 accent-red-700"
+                    />
+                    <span className="text-[11px] font-mono text-red-900 w-10 text-right">
+                      {Math.round((options.sealScale ?? 1.0) * 100)}%
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="grid grid-cols-3 gap-2.5 pt-2">

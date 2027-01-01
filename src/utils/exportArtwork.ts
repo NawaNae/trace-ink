@@ -1,4 +1,6 @@
-import { replayStrokes } from '../engine/inkEngine';
+import { getFontOptionById } from '../data/fonts';
+import { GRID_TYPES } from '../data/presets';
+import { getStrokeAABB, replayStrokes } from '../engine/inkEngine';
 import {
   computeCardSheetRect,
   drawCardBackdrop,
@@ -8,6 +10,7 @@ import {
   traceCardShapePath,
 } from '../engine/cardRenderer';
 import {
+  computeCellGridLayout,
   computeCoupletSheetRect,
   computeScrollTraceExtent,
   drawCoupletBackdrop,
@@ -28,55 +31,241 @@ import type {
   TraceSettings,
 } from '../types';
 
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+interface PixelBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function findAlphaContentBounds(
+  canvas: HTMLCanvasElement,
+  alphaThreshold = 4
+): PixelBounds | null {
+  const { width, height } = canvas;
+  if (width <= 0 || height <= 0) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const data = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (data[rowOffset + x * 4 + 3] > alphaThreshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+function cropCanvasSlice(
+  source: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number
+): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(sw));
+  out.height = Math.max(1, Math.round(sh));
+  const ctx = out.getContext('2d')!;
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  return out;
+}
+
+function smartTrimTransparentCanvas(
+  source: HTMLCanvasElement,
+  scale: number,
+  forceTight: boolean
+): { canvas: HTMLCanvasElement; logicalW: number; logicalH: number } {
+  const bounds = findAlphaContentBounds(source, 4);
+  if (!bounds) {
+    return {
+      canvas: source,
+      logicalW: source.width / scale,
+      logicalH: source.height / scale,
+    };
+  }
+
+  const cw = bounds.maxX - bounds.minX + 1;
+  const ch = bounds.maxY - bounds.minY + 1;
+  const pad = Math.round(clamp(Math.max(cw, ch) * 0.035, 14 * scale, 42 * scale));
+
+  const leftEmpty = bounds.minX;
+  const rightEmpty = source.width - 1 - bounds.maxX;
+  const topEmpty = bounds.minY;
+  const bottomEmpty = source.height - 1 - bounds.maxY;
+
+  const hasExcess =
+    leftEmpty > pad * 1.45 ||
+    rightEmpty > pad * 1.45 ||
+    topEmpty > pad * 1.45 ||
+    bottomEmpty > pad * 1.45;
+
+  if (!forceTight && !hasExcess) {
+    return {
+      canvas: source,
+      logicalW: source.width / scale,
+      logicalH: source.height / scale,
+    };
+  }
+
+  const sx = Math.max(0, bounds.minX - pad);
+  const sy = Math.max(0, bounds.minY - pad);
+  const ex = Math.min(source.width, bounds.maxX + 1 + pad);
+  const ey = Math.min(source.height, bounds.maxY + 1 + pad);
+  const trimmed = cropCanvasSlice(source, sx, sy, ex - sx, ey - sy);
+  return {
+    canvas: trimmed,
+    logicalW: trimmed.width / scale,
+    logicalH: trimmed.height / scale,
+  };
+}
+
+function computeStrokesBounds(
+  strokes: StrokeRecord[],
+  offsetX = 0,
+  offsetY = 0
+): PixelBounds | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
+    if (s.brush.type === 'eraser') continue;
+    const aabb = getStrokeAABB(s);
+    if (!aabb.valid) continue;
+    const pad = Math.max(12, s.brush.size * 1.45);
+    const x0 = aabb.minX - offsetX - pad;
+    const y0 = aabb.minY - offsetY - pad;
+    const x1 = aabb.maxX - offsetX + pad;
+    const y1 = aabb.maxY - offsetY + pad;
+    if (x0 < minX) minX = x0;
+    if (y0 < minY) minY = y0;
+    if (x1 > maxX) maxX = x1;
+    if (y1 > maxY) maxY = y1;
+  }
+
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+  return { minX, minY, maxX, maxY };
+}
+
 function drawRedSeal(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  sealText: string
+  options: ExportOptions,
+  rotatedDiamond = false
 ): void {
-  const text = (sealText || '墨跡').trim().slice(0, 4);
+  const text = (options.sealText || '墨跡').trim().slice(0, 4);
   if (!text) return;
 
-  const size = Math.max(36, Math.min(54, Math.round(Math.min(width, height) * 0.065)));
-  const margin = Math.round(size * 0.65);
-  const x = margin;
-  const y = height - size - margin;
+  const minDim = Math.min(width, height);
+  const sealScale = clamp(options.sealScale ?? 1.0, 0.6, 1.6);
+  const baseSize = clamp(Math.round(minDim * 0.082), 34, 58);
+  const size = Math.round(clamp(baseSize * sealScale, 24, Math.max(30, minDim * 0.28)));
+
+  const position = options.sealPosition ?? 'bottom-left';
+  const style = options.sealStyle ?? 'solid';
+  const fontOpt = options.sealFontId ? getFontOptionById(options.sealFontId) : undefined;
+  const fontFamily = fontOpt
+    ? `${fontOpt.cssFamily}, "Noto Serif TC", serif`
+    : '"Noto Serif TC", serif';
+
+  let x: number;
+  let y: number;
+  if (rotatedDiamond) {
+    // Keep the seal gracefully inside the 45-degree red diamond edge
+    const cx = position.endsWith('right') ? width * 0.7 : width * 0.3;
+    const cy = position.startsWith('top') ? height * 0.34 : height * 0.66;
+    x = cx - size * 0.5;
+    y = cy - size * 0.5;
+  } else {
+    const margin = Math.round(clamp(minDim * 0.065, 16, Math.max(22, size * 0.65)));
+    x = position.endsWith('right') ? width - size - margin : margin;
+    y = position.startsWith('top') ? margin : height - size - margin;
+  }
 
   ctx.save();
-  // Traditional cinnabar red seal stamp
-  ctx.fillStyle = 'rgba(185, 28, 28, 0.88)';
-  ctx.strokeStyle = 'rgba(185, 28, 28, 0.92)';
-  ctx.lineWidth = 2;
+  const sealRed = 'rgba(185, 28, 28, 0.9)';
 
-  // Rounded seal border
-  const r = 4;
-  ctx.beginPath();
-  ctx.roundRect(x, y, size, size, r);
-  ctx.fill();
+  if (style === 'circle') {
+    ctx.fillStyle = sealRed;
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250, 245, 239, 0.45)';
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size / 2 - Math.max(2.5, size * 0.06), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#faf5ef';
+  } else if (style === 'outline') {
+    const r = Math.max(3, Math.round(size * 0.09));
+    ctx.fillStyle = 'rgba(255, 250, 244, 0.16)';
+    ctx.strokeStyle = sealRed;
+    ctx.lineWidth = Math.max(2, size * 0.055);
+    ctx.beginPath();
+    ctx.roundRect(x, y, size, size, r);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = sealRed;
+  } else {
+    // Classic solid cinnabar white-text seal (白文朱印)
+    const r = Math.max(3, Math.round(size * 0.09));
+    ctx.fillStyle = sealRed;
+    ctx.beginPath();
+    ctx.roundRect(x, y, size, size, r);
+    ctx.fill();
+    ctx.fillStyle = '#faf5ef';
+  }
 
-  ctx.fillStyle = '#faf5ef';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   const chars = Array.from(text);
-  if (chars.length <= 2) {
-    const fs = Math.round(size * (chars.length === 1 ? 0.62 : 0.42));
-    ctx.font = `700 ${fs}px "Noto Serif TC", serif`;
-    if (chars.length === 1) {
-      ctx.fillText(chars[0], x + size / 2, y + size / 2 + 1);
-    } else {
-      ctx.fillText(chars[0], x + size / 2, y + size * 0.3);
-      ctx.fillText(chars[1], x + size / 2, y + size * 0.72);
-    }
+  const circleFactor = style === 'circle' ? 0.88 : 1;
+  if (chars.length === 1) {
+    const fs = Math.round(size * 0.6 * circleFactor);
+    ctx.font = `700 ${fs}px ${fontFamily}`;
+    ctx.fillText(chars[0], x + size / 2, y + size / 2 + 1);
+  } else if (chars.length === 2) {
+    const fs = Math.round(size * 0.4 * circleFactor);
+    ctx.font = `700 ${fs}px ${fontFamily}`;
+    ctx.fillText(chars[0], x + size / 2, y + size * 0.31);
+    ctx.fillText(chars[1], x + size / 2, y + size * 0.71);
+  } else if (chars.length === 3) {
+    const fs = Math.round(size * 0.35 * circleFactor);
+    ctx.font = `700 ${fs}px ${fontFamily}`;
+    ctx.fillText(chars[0], x + size * 0.7, y + size * 0.31);
+    ctx.fillText(chars[1], x + size * 0.7, y + size * 0.71);
+    ctx.fillText(chars[2], x + size * 0.3, y + size * 0.51);
   } else {
-    const fs = Math.round(size * 0.38);
-    ctx.font = `700 ${fs}px "Noto Serif TC", serif`;
+    const fs = Math.round(size * 0.36 * circleFactor);
+    ctx.font = `700 ${fs}px ${fontFamily}`;
     // 2x2 traditional right-to-left seal layout
     const positions = [
-      [x + size * 0.72, y + size * 0.3],
-      [x + size * 0.72, y + size * 0.72],
-      [x + size * 0.28, y + size * 0.3],
-      [x + size * 0.28, y + size * 0.72],
+      [x + size * 0.71, y + size * 0.31],
+      [x + size * 0.71, y + size * 0.71],
+      [x + size * 0.29, y + size * 0.31],
+      [x + size * 0.29, y + size * 0.71],
     ];
     chars.forEach((ch, idx) => {
       if (positions[idx]) {
@@ -88,13 +277,35 @@ function drawRedSeal(
   ctx.restore();
 }
 
-function computeSafeExportScale(width: number, height: number): number {
-  const baseScale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+function applySealToCanvas(
+  canvas: HTMLCanvasElement,
+  scale: number,
+  options: ExportOptions,
+  rotatedDiamond = false
+): void {
+  if (!options.includeSeal) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  drawRedSeal(ctx, canvas.width / scale, canvas.height / scale, options, rotatedDiamond);
+  ctx.restore();
+}
+
+function computeSafeExportScale(
+  width: number,
+  height: number,
+  requestedScale?: number
+): number {
+  const baseScale =
+    typeof requestedScale === 'number' && Number.isFinite(requestedScale)
+      ? clamp(requestedScale, 0.5, 3.5)
+      : Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
   const maxDim = 8192;
-  const maxArea = 24_000_000;
+  const maxArea = 28_000_000;
   const dimScale = Math.min(maxDim / Math.max(1, width), maxDim / Math.max(1, height));
   const areaScale = Math.sqrt(maxArea / Math.max(1, width * height));
-  return Math.max(0.5, Math.min(baseScale, dimScale, areaScale));
+  return Math.max(0.4, Math.min(baseScale, dimScale, areaScale));
 }
 
 export function renderCompositeCanvas(
@@ -122,16 +333,93 @@ export function renderCompositeCanvas(
     );
   }
 
-  const scale = computeSafeExportScale(width, height);
+  const isTransparent = Boolean(options.transparentBackground);
+  const cropMode = options.cropMode ?? 'paper';
+  const smartCrop = options.smartCrop ?? true;
+
+  // Determine optional logical crop rect for opaque paper mode (or paper-grid framing)
+  let cropX = 0;
+  let cropY = 0;
+  let cropW = width;
+  let cropH = height;
+
+  if (!isTransparent && (smartCrop || cropMode === 'paper')) {
+    const gridMeta = GRID_TYPES.find((g) => g.id === paper.gridType);
+    const isCellGrid = Boolean(gridMeta?.isCellGrid && !isScroll);
+    const layout = isCellGrid ? computeCellGridLayout(width, height, paper) : null;
+    const strokeBox = computeStrokesBounds(strokes, scrollX, scrollY);
+
+    let target: PixelBounds | null = null;
+
+    if (smartCrop && strokeBox && !options.includeTrace) {
+      if (options.includeGrid && layout) {
+        // Snap stroke bounds outward to intact grid cells so no grid cell is sliced in half
+        const stepX = layout.cellSize + layout.gapX;
+        const stepY = layout.cellSize + layout.gapY;
+        const cMin = clamp(Math.floor((strokeBox.minX - layout.padX) / stepX), 0, layout.cols - 1);
+        const cMax = clamp(Math.floor((strokeBox.maxX - layout.padX) / stepX), 0, layout.cols - 1);
+        const rMin = clamp(Math.floor((strokeBox.minY - layout.padY) / stepY), 0, layout.rows - 1);
+        const rMax = clamp(Math.floor((strokeBox.maxY - layout.padY) / stepY), 0, layout.rows - 1);
+        const gridPad = 20;
+        target = {
+          minX: Math.min(layout.padX + cMin * stepX - gridPad, strokeBox.minX - 14),
+          minY: Math.min(layout.padY + rMin * stepY - gridPad, strokeBox.minY - 14),
+          maxX: Math.max(layout.padX + cMax * stepX + layout.cellSize + gridPad, strokeBox.maxX + 14),
+          maxY: Math.max(layout.padY + rMax * stepY + layout.cellSize + gridPad, strokeBox.maxY + 14),
+        };
+      } else {
+        const sbW = strokeBox.maxX - strokeBox.minX;
+        const sbH = strokeBox.maxY - strokeBox.minY;
+        const pad = Math.round(clamp(Math.max(sbW, sbH) * 0.14, 40, 84));
+        target = {
+          minX: strokeBox.minX - pad,
+          minY: strokeBox.minY - pad,
+          maxX: strokeBox.maxX + pad,
+          maxY: strokeBox.maxY + pad,
+        };
+      }
+    } else if (cropMode === 'paper' && layout) {
+      const totalW = layout.cols * layout.cellSize + (layout.cols - 1) * layout.gapX;
+      const totalH = layout.rows * layout.cellSize + (layout.rows - 1) * layout.gapY;
+      const gridPad = 18;
+      target = {
+        minX: Math.min(layout.padX - gridPad, strokeBox ? strokeBox.minX - 12 : Infinity),
+        minY: Math.min(layout.padY - gridPad, strokeBox ? strokeBox.minY - 12 : Infinity),
+        maxX: Math.max(layout.padX + totalW + gridPad, strokeBox ? strokeBox.maxX + 12 : -Infinity),
+        maxY: Math.max(layout.padY + totalH + gridPad, strokeBox ? strokeBox.maxY + 12 : -Infinity),
+      };
+    }
+
+    if (target) {
+      const x0 = Math.max(0, Math.floor(target.minX));
+      const y0 = Math.max(0, Math.floor(target.minY));
+      const x1 = Math.min(width, Math.ceil(target.maxX));
+      const y1 = Math.min(height, Math.ceil(target.maxY));
+      const tw = x1 - x0;
+      const th = y1 - y0;
+      const savesSpace = tw * th < width * height * 0.92;
+      if (tw >= 80 && th >= 80 && (cropMode === 'paper' || savesSpace)) {
+        cropX = x0;
+        cropY = y0;
+        cropW = tw;
+        cropH = th;
+      }
+    }
+  }
+
+  const scale = computeSafeExportScale(cropW, cropH, options.outputScale);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
+  canvas.width = Math.round(cropW * scale);
+  canvas.height = Math.round(cropH * scale);
 
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
+  if (cropX !== 0 || cropY !== 0) {
+    ctx.translate(-cropX, -cropY);
+  }
 
   renderPaperComposite(ctx, width, height, paper, trace, displayText, {
-    includeBackground: !options.transparentBackground,
+    includeBackground: !isTransparent,
     includeGrid: options.includeGrid,
     includeTrace: options.includeTrace,
     pageIndex,
@@ -141,19 +429,24 @@ export function renderCompositeCanvas(
 
   // Render ink on an offscreen transparent canvas so eraser strokes don't erase the paper!
   const inkCanvas = document.createElement('canvas');
-  inkCanvas.width = Math.round(width * scale);
-  inkCanvas.height = Math.round(height * scale);
+  inkCanvas.width = canvas.width;
+  inkCanvas.height = canvas.height;
   const inkCtx = inkCanvas.getContext('2d')!;
   inkCtx.scale(scale, scale);
-  replayStrokes(inkCtx, strokes, width, height, scrollX, scrollY, { paper });
+  replayStrokes(inkCtx, strokes, cropW, cropH, scrollX + cropX, scrollY + cropY, {
+    paper,
+  });
 
-  ctx.drawImage(inkCanvas, 0, 0, width, height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(inkCanvas, 0, 0);
 
-  if (options.includeSeal) {
-    drawRedSeal(ctx, width, height, options.sealText);
+  let finalCanvas = canvas;
+  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+    finalCanvas = smartTrimTransparentCanvas(canvas, scale, cropMode === 'paper').canvas;
   }
 
-  return canvas;
+  applySealToCanvas(finalCanvas, scale, options);
+  return finalCanvas;
 }
 
 /**
@@ -211,14 +504,15 @@ function renderFullScrollCompositeCanvas(
     scrollAxis === 'x' && growSign === -1 ? stageWidth - exportW : 0;
   const startScrollY = 0;
 
-  const scale = computeSafeExportScale(exportW, exportH);
+  const scale = computeSafeExportScale(exportW, exportH, options.outputScale);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(exportW * scale);
   canvas.height = Math.round(exportH * scale);
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  const includeBackground = !options.transparentBackground;
+  const isTransparent = Boolean(options.transparentBackground);
+  const includeBackground = !isTransparent;
   if (includeBackground || options.includeGrid || options.includeTrace) {
     if (scrollAxis === 'y') {
       for (let offsetY = 0; offsetY < exportH; offsetY += stageHeight) {
@@ -270,11 +564,15 @@ function renderFullScrollCompositeCanvas(
   });
   ctx.drawImage(inkCanvas, 0, 0, exportW, exportH);
 
-  if (options.includeSeal) {
-    drawRedSeal(ctx, exportW, exportH, options.sealText);
+  const cropMode = options.cropMode ?? 'paper';
+  const smartCrop = options.smartCrop ?? true;
+  let finalCanvas = canvas;
+  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+    finalCanvas = smartTrimTransparentCanvas(canvas, scale, cropMode === 'paper').canvas;
   }
 
-  return canvas;
+  applySealToCanvas(finalCanvas, scale, options);
+  return finalCanvas;
 }
 
 /**
@@ -346,6 +644,9 @@ export function renderCoupletExportCanvas(
 ): HTMLCanvasElement {
   const isFullSet =
     couplet.layout === 'set' && options.coupletExportFullSet !== false;
+  const isTransparent = Boolean(options.transparentBackground);
+  const cropMode = options.cropMode ?? 'paper';
+  const smartCrop = options.smartCrop ?? true;
 
   if (!isFullSet) {
     const slot: CoupletSlot =
@@ -356,40 +657,123 @@ export function renderCoupletExportCanvas(
           : couplet.activePiece;
     const width = Math.max(480, stageWidth);
     const height = Math.max(480, stageHeight);
-    const scale = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+    const strokes = coupletStrokes[slot] ?? [];
+    const rect = computeCoupletSheetRect(width, height, couplet);
+
+    // Physical paper bounding box (handles 45-degree rotated diamond accurately)
+    let sheetMinX: number;
+    let sheetMinY: number;
+    let sheetMaxX: number;
+    let sheetMaxY: number;
+    if (rect.rotated) {
+      const halfDiag = rect.width * Math.SQRT1_2;
+      sheetMinX = rect.centerX - halfDiag;
+      sheetMinY = rect.centerY - halfDiag;
+      sheetMaxX = rect.centerX + halfDiag;
+      sheetMaxY = rect.centerY + halfDiag;
+    } else {
+      sheetMinX = rect.x;
+      sheetMinY = rect.y;
+      sheetMaxX = rect.x + rect.width;
+      sheetMaxY = rect.y + rect.height;
+    }
+
+    // Union with ink strokes so brushwork near paper edges is never clipped
+    const strokeBox = computeStrokesBounds(strokes, 0, 0);
+    if (strokeBox) {
+      sheetMinX = Math.min(sheetMinX, Math.max(0, strokeBox.minX));
+      sheetMinY = Math.min(sheetMinY, Math.max(0, strokeBox.minY));
+      sheetMaxX = Math.max(sheetMaxX, Math.min(width, strokeBox.maxX));
+      sheetMaxY = Math.max(sheetMaxY, Math.min(height, strokeBox.maxY));
+    }
+
+    let cropX = 0;
+    let cropY = 0;
+    let cropW = width;
+    let cropH = height;
+
+    if (cropMode === 'paper') {
+      const padX = isTransparent ? 28 : rect.rotated ? 24 : 0;
+      const padTop = isTransparent ? 24 : rect.rotated ? 24 : 0;
+      const padBottom = isTransparent ? 36 : rect.rotated ? 24 : 0;
+      cropX = Math.max(0, Math.floor(sheetMinX - padX));
+      cropY = Math.max(0, Math.floor(sheetMinY - padTop));
+      const ex = Math.min(width, Math.ceil(sheetMaxX + padX));
+      const ey = Math.min(height, Math.ceil(sheetMaxY + padBottom));
+      cropW = Math.max(80, ex - cropX);
+      cropH = Math.max(80, ey - cropY);
+    } else if (smartCrop && !isTransparent) {
+      // Full-screen mode with smart trim: trim excessive empty desk space down to an aesthetic studio margin
+      const sheetW = sheetMaxX - sheetMinX;
+      const sheetH = sheetMaxY - sheetMinY;
+      const deskPad = Math.round(clamp(Math.min(sheetW, sheetH) * 0.14, 36, 68));
+      const x0 = Math.max(0, Math.floor(sheetMinX - deskPad));
+      const y0 = Math.max(0, Math.floor(sheetMinY - deskPad));
+      const x1 = Math.min(width, Math.ceil(sheetMaxX + deskPad));
+      const y1 = Math.min(height, Math.ceil(sheetMaxY + deskPad));
+      if ((x1 - x0) * (y1 - y0) < width * height * 0.88) {
+        cropX = x0;
+        cropY = y0;
+        cropW = Math.max(80, x1 - x0);
+        cropH = Math.max(80, y1 - y0);
+      }
+    }
+
+    const scale = computeSafeExportScale(cropW, cropH, options.outputScale);
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
+    canvas.width = Math.round(cropW * scale);
+    canvas.height = Math.round(cropH * scale);
     const ctx = canvas.getContext('2d')!;
     ctx.scale(scale, scale);
+    ctx.translate(-cropX, -cropY);
 
     renderCoupletComposite(ctx, width, height, paper, trace, couplet, {
-      includeBackdrop: !options.transparentBackground,
+      includeBackdrop: !isTransparent,
       includeTrace: options.includeTrace,
       includeGuide: options.includeGrid,
     });
 
     const inkCanvas = document.createElement('canvas');
-    inkCanvas.width = Math.round(width * scale);
-    inkCanvas.height = Math.round(height * scale);
+    inkCanvas.width = canvas.width;
+    inkCanvas.height = canvas.height;
     const inkCtx = inkCanvas.getContext('2d')!;
     inkCtx.scale(scale, scale);
-    replayStrokes(inkCtx, coupletStrokes[slot] ?? [], width, height, 0, 0, { paper });
-    ctx.drawImage(inkCanvas, 0, 0, width, height);
+    replayStrokes(inkCtx, strokes, cropW, cropH, cropX, cropY, { paper });
 
-    if (options.includeSeal) {
-      drawRedSeal(ctx, width, height, options.sealText);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(inkCanvas, 0, 0);
+
+    let finalCanvas = canvas;
+    if (isTransparent && smartCrop) {
+      finalCanvas = smartTrimTransparentCanvas(canvas, scale, cropMode === 'paper').canvas;
     }
-    return canvas;
+
+    applySealToCanvas(finalCanvas, scale, options, rect.rotated && cropMode === 'paper');
+    return finalCanvas;
   }
 
   // Full 3-piece traditional Spring Couplet showcase (橫批 + 上聯 + 下聯)
-  const outW = 1080;
-  const outH = 1360;
+  const baseW = 1080;
+  const baseH = 1360;
+  const logicalCropX = cropMode === 'paper' && !isTransparent ? 96 : 0;
+  const logicalCropY = cropMode === 'paper' && !isTransparent ? 38 : 0;
+  const logicalW = cropMode === 'paper' && !isTransparent ? baseW - 192 : baseW;
+  const logicalH = cropMode === 'paper' && !isTransparent ? baseH - 86 : baseH;
+  const setScale = computeSafeExportScale(
+    logicalW,
+    logicalH,
+    (options.outputScale ?? 2) / 2
+  );
   const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
+  canvas.width = Math.round(logicalW * setScale);
+  canvas.height = Math.round(logicalH * setScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(setScale, setScale);
+  if (logicalCropX !== 0 || logicalCropY !== 0) {
+    ctx.translate(-logicalCropX, -logicalCropY);
+  }
+  const outW = baseW;
+  const outH = baseH;
 
   if (!options.transparentBackground) {
     drawCoupletBackdrop(ctx, outW, outH);
@@ -521,11 +905,13 @@ export function renderCoupletExportCanvas(
     );
   }
 
-  if (options.includeSeal) {
-    drawRedSeal(ctx, outW, outH, options.sealText);
+  let finalCanvas = canvas;
+  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+    finalCanvas = smartTrimTransparentCanvas(canvas, setScale, cropMode === 'paper').canvas;
   }
 
-  return canvas;
+  applySealToCanvas(finalCanvas, setScale, options);
+  return finalCanvas;
 }
 
 /**
@@ -606,6 +992,9 @@ export function renderCardExportCanvas(
 ): HTMLCanvasElement {
   const mode = options.cardExportMode ?? 'both';
   const isTransparent = Boolean(options.transparentBackground);
+  const cropMode = options.cropMode ?? 'paper';
+  const smartCrop = options.smartCrop ?? true;
+  const cardScale = clamp((options.outputScale ?? 2) / 2, 0.5, 1.75);
 
   const drawSideIntoRect = (
     ctx: CanvasRenderingContext2D,
@@ -642,13 +1031,28 @@ export function renderCardExportCanvas(
 
   if (mode === 'front' || mode === 'back') {
     const baseRect = computeCardSheetRect(1080, 1080, card.shape);
-    const pad = isTransparent ? 44 : 84;
+    const isRectShape =
+      card.shape === 'landscape' ||
+      card.shape === 'portrait' ||
+      card.shape === 'square';
+    const pad =
+      cropMode === 'paper'
+        ? isTransparent
+          ? 24
+          : isRectShape
+            ? 0
+            : 24
+        : isTransparent
+          ? 44
+          : 84;
     const outW = Math.round(baseRect.width + pad * 2);
     const outH = Math.round(baseRect.height + pad * 2);
+    const safeScale = computeSafeExportScale(outW, outH, cardScale);
     const canvas = document.createElement('canvas');
-    canvas.width = outW;
-    canvas.height = outH;
+    canvas.width = Math.round(outW * safeScale);
+    canvas.height = Math.round(outH * safeScale);
     const ctx = canvas.getContext('2d')!;
+    ctx.scale(safeScale, safeScale);
 
     if (!isTransparent) {
       drawCardBackdrop(ctx, outW, outH);
@@ -664,10 +1068,13 @@ export function renderCardExportCanvas(
     };
     drawSideIntoRect(ctx, targetRect, mode);
 
-    if (options.includeSeal) {
-      drawRedSeal(ctx, outW, outH, options.sealText);
+    let finalCanvas = canvas;
+    if (isTransparent && (smartCrop || cropMode === 'paper')) {
+      finalCanvas = smartTrimTransparentCanvas(canvas, safeScale, cropMode === 'paper').canvas;
     }
-    return canvas;
+
+    applySealToCanvas(finalCanvas, safeScale, options);
+    return finalCanvas;
   }
 
   // Combined Front + Back showcase
@@ -677,21 +1084,23 @@ export function renderCardExportCanvas(
 
   const cardW = stackVertically ? 880 : Math.min(540, Math.round(sample.width * 0.72));
   const cardH = Math.round(cardW / aspect);
-  const padX = 72;
-  const padTop = 76;
-  const padBottom = 72;
-  const gap = stackVertically ? 84 : 72;
-  const labelOffset = 22;
+  const padX = cropMode === 'paper' ? 32 : 72;
+  const padTop = cropMode === 'paper' ? (isTransparent ? 32 : 58) : 76;
+  const padBottom = cropMode === 'paper' ? 32 : 72;
+  const gap = cropMode === 'paper' ? (stackVertically ? 56 : 44) : (stackVertically ? 84 : 72);
+  const labelOffset = 18;
 
   const outW = stackVertically ? cardW + padX * 2 : cardW * 2 + gap + padX * 2;
   const outH = stackVertically
     ? cardH * 2 + gap + padTop + padBottom
     : cardH + padTop + padBottom;
 
+  const safeScale = computeSafeExportScale(outW, outH, cardScale);
   const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
+  canvas.width = Math.round(outW * safeScale);
+  canvas.height = Math.round(outH * safeScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(safeScale, safeScale);
 
   if (!isTransparent) {
     drawCardBackdrop(ctx, outW, outH);
@@ -739,11 +1148,13 @@ export function renderCardExportCanvas(
     ctx.restore();
   }
 
-  if (options.includeSeal) {
-    drawRedSeal(ctx, outW, outH, options.sealText);
+  let finalCanvas = canvas;
+  if (isTransparent && (smartCrop || cropMode === 'paper')) {
+    finalCanvas = smartTrimTransparentCanvas(canvas, safeScale, cropMode === 'paper').canvas;
   }
 
-  return canvas;
+  applySealToCanvas(finalCanvas, safeScale, options);
+  return finalCanvas;
 }
 
 export function createThumbnail(sourceCanvas: HTMLCanvasElement, maxWidth = 420): string {

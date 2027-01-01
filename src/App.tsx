@@ -2801,6 +2801,7 @@ export function App() {
         isCardMode={isCardMode}
         isPostcard={card.kind === 'postcard'}
         isScrollMode={!isCoupletMode && !isCardMode && paper.layoutMode === 'scroll'}
+        customFonts={customFonts}
         onClose={() => setModalState((m) => ({ ...m, open: false }))}
         artworks={artworks}
         defaultTitle={
